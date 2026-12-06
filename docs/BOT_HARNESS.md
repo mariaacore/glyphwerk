@@ -118,8 +118,22 @@ a new export can be tested before the emulator is started. The JSON written by
 
 ### Real-project check
 
-The loader was run against `pret/pokeemerald` (public decompilation, 518 maps):
-1,268 warps and 134 connections resolved, 774 flag names parsed. A BFS route
-from Littleroot Town to Route 101 crossed the map connection in 45 steps. The
-remaining 59 issues were dive/emerge connections and dynamic interiors. No
-game data is stored in this repository; the project was a temporary checkout.
+The loader was run against two public decompilations, each a temporary
+checkout; no map data is stored in this repository.
+
+| Project | Maps | Warps | Connections | Flag names | Issues |
+|---|---|---|---|---|---|
+| `pret/pokeemerald` | 518 | 1,268 | 134 | 774 | 59 |
+| `pret/pokefirered` | 425 | 1,217 | 120 | 514 | 77 |
+
+A BFS route from Littleroot Town to Route 101 crossed the map connection in
+45 steps. In `pret/pokefirered` a route from the player's bedroom to its
+staircase warp came out with the expected tile sequence. The remaining issues
+are dive/emerge connections, `MAP_DYNAMIC` script targets and dynamic
+interiors.
+
+A route ends on the warp tile; the transition itself is not modelled. The
+emulator still has to confirm it, exactly like ledges and one-way scripts. In
+a cold-boot state where the game had not yet advanced its story, standing on a
+warp tile did not transition, which is why the graph is described as a
+candidate route rather than a promise.

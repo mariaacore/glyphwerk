@@ -193,7 +193,14 @@ def load_project(project: str | Path, *, flag_ids: dict[str, int] | None = None)
     root = Path(project)
     groups = json.loads((root / "data" / "maps" / "map_groups.json").read_text(encoding="utf-8"))
     layouts = json.loads((root / "data" / "layouts" / "layouts.json").read_text(encoding="utf-8"))
-    layout_by_id = {layout["id"]: layout for layout in layouts.get("layouts", [])}
+    # Porymap writes placeholder objects for unused layouts; they carry no id
+    # and no block data, so they are skipped here and reported when a map
+    # actually points at one.
+    layout_by_id = {
+        str(layout["id"]): layout
+        for layout in layouts.get("layouts", [])
+        if layout.get("id")
+    }
 
     order = groups.get("group_order") or [key for key in groups if key not in {"group_order", "layouts_table_label"}]
     world = World(flag_ids=dict(flag_ids or {}))
@@ -225,8 +232,10 @@ def load_project(project: str | Path, *, flag_ids: dict[str, int] | None = None)
         layout_id = data.get("layout")
         layout = layout_by_id.get(layout_id)
         if layout is None:
-            raise ValueError(f"{path.parent.name}: unknown layout {layout_id!r}")
-        world.maps[(bank, map_id)] = _layout_rows(root, layout)
+            world.issues.append(f"{path.parent.name}: unknown layout {layout_id!r}")
+            world.maps[(bank, map_id)] = []
+        else:
+            world.maps[(bank, map_id)] = _layout_rows(root, layout)
         warp_events[(bank, map_id)] = list(data.get("warp_events") or [])
 
     def resolve_map(value: object, where: str) -> tuple[int, int] | None:

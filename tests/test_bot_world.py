@@ -188,3 +188,20 @@ def test_null_connections_are_not_an_error(tmp_path) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
     world = load_project(root)
     assert (0, 0) in world.maps
+
+
+def test_placeholder_layout_is_reported_not_fatal(tmp_path) -> None:
+    root = make_project(tmp_path)
+    path = root / "data/layouts/layouts.json"
+    layouts = json.loads(path.read_text(encoding="utf-8"))
+    layouts["layouts"].append({})
+    path.write_text(json.dumps(layouts), encoding="utf-8")
+
+    map_path = root / "data/maps/RoomA/map.json"
+    data = json.loads(map_path.read_text(encoding="utf-8"))
+    data["layout"] = "LAYOUT_MISSING"
+    map_path.write_text(json.dumps(data), encoding="utf-8")
+
+    world = load_project(root)
+    assert world.maps[(0, 0)] == []
+    assert any("unknown layout" in issue for issue in world.issues)
