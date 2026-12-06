@@ -75,6 +75,32 @@ glyphwerk release verify \
   --version 1.0.0
 ```
 
+## Which file did the player pick?
+
+`web/detection.js` answers that from the manifest alone, before any patch is
+applied. It compares size and CRC32 first and only then the long digests, so the
+error message can say "wrong file size" instead of a hash mismatch that merely
+follows from it.
+
+```js
+import { identifyRelease } from "./detection.js";
+
+const result = await identifyRelease(bytes, manifest); // { releases: [...] }
+if (!result.match) {
+  // result.nearest names the closest entry and why it did not match
+  show(`Diese Datei passt zu keiner Version. ${result.nearest?.detail ?? ""}`);
+}
+```
+
+`match`, `size`, `crc32`, `md5`, `sha1`, `sha256`, `no-base` are the possible
+statuses, in the order the checks run. A manifest that only carries size and
+CRC32 — such as the current flat `release.json` — still identifies a file; the
+long digests are checked when they are present.
+
+`web/detection.test.mjs` covers the module with synthetic bytes and the known
+digests of `abc`, and runs under `pytest` together with the Python tests, so the
+two halves of the contract cannot drift apart silently.
+
 ## Browser patcher contract
 
 `web/patcher.html` + `web/patcher.js` are dependency-free ES modules.
