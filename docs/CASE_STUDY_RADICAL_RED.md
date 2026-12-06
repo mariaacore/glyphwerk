@@ -70,7 +70,8 @@ The harness then walked the whole intro through savestates - gender, player
 name, rival name, game start - and OCR-verified the start menu, the options
 screen, the trainer card and the bag in gameplay. The trainer card also
 produced the first confirmed **text graphic** (`TRAINER CARD`), which is a
-picture, not a string: no byte sequence in the ROM matches it.
+picture, not a string: no byte sequence in the ROM matches it. That picture has
+since been translated and verified on the emulator (see below).
 
 ## What Glyphwerk gained
 
@@ -89,9 +90,23 @@ The hack exposed gaps that a single game would not have:
   graphics a German version must touch (trainer card,
   status labels, control hints, save warning, copyright line, logos). A tile
   matcher ranks which graphics are actually on a given screen, using a VRAM
-  dump of the real screen.
+  dump of the real screen. The first of those graphics has been redrawn:
+  `TRAINER CARD` → `TRAINERPASS`, in place, verified by OCR on both the
+  framebuffer and the decoded background layer.
 
-Those four pieces are not Radical-Red-specific; they are the reason the next
+### The first graphic edit
+
+The trainer card title is baked into a 6,144-byte compressed 4 bpp sheet and
+composed by the background tilemap from 24 tiles. The toolchain rebuilds the
+96x16 strip, keeps the seven `TRAINER` glyphs, draws `PASS` in the sheet's own
+7x9 chunky font (`P` and `S` synthesised, `A` copied) and writes back ten
+tiles, each of which the map references exactly once. The new stream is eight
+bytes smaller, so it stays in place and no pointer moves. A headless run opens
+the card from a start-menu savestate; OCR reads `TRAINERPASS` on the
+framebuffer and on the decoded background layer. The same recipe applies to
+the other eleven text graphics.
+
+Those pieces are not Radical-Red-specific; they are the reason the next
 32 MB hack starts with a measured baseline instead of an empty page.
 
 ## Cost
@@ -109,9 +124,10 @@ context and approving entries that are still marked `review: "ai"`.
 
 ## Honest limits
 
-- Text is complete; **graphics are detected but not yet edited**. The trainer
-  card sheet contains only a subset of the alphabet, so `TRAINER CARD` →
-  `TRAINERPASS` needs borrowed or drawn glyphs, not just a string swap.
+- Text is complete. One of the twelve confirmed text graphics is translated
+  (`TRAINER CARD` → `TRAINERPASS`, natively verified); the other eleven still
+  need the same treatment. A title sheet contains only a subset of the
+  alphabet, so such labels need drawn glyphs, not just a string swap.
 - Window geometry is measured for the standard box, full-screen help and the
   Pokédex. Battle and description windows still need a native measurement.
 - Everything is AI-drafted and needs human review. The build proves that the
