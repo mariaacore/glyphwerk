@@ -80,15 +80,21 @@ _BREAK_ESCAPES = re.compile(r"\\[nlp]")
 
 
 def _plain(text: str) -> str:
-    """Text with break escapes and hyphenation removed, for containment checks.
+    """Canonical comparison form for a required term.
 
-    The target breaks words the way the message box needs: ``Safari-\\nZone``.
-    Comparing the raw string against the glossary's ``Safari-Zone`` would call
-    that a missing term, so both sides are reduced to their letters.
+    The box breaks a name where it needs to: ``Safari-\\nZone`` and ``Poké-\\nball``
+    join again into one word, while ``Prismania\\nKaufhaus`` keeps a space. The
+    dex prints names in capitals (``GEIST-PKMN``, ``LEDYBAs``). Comparing raw
+    strings against the glossary's ``Safari-Zone`` / ``Prismania Kaufhaus`` /
+    ``Geist`` would report those as missing terms, so both sides are reduced to
+    their words: a hyphen used as a line break disappears, a break becomes the
+    space it replaced, padding dots vanish and case is ignored.
     """
-    text = _BREAK_ESCAPES.sub("", text)
+    text = re.sub(r"-\\[nlp]", "", text)          # hyphen + break: one word
+    text = _BREAK_ESCAPES.sub(" ", text)         # a plain break was a space
     text = text.replace("\\.", "")
-    return text.replace("-", "")
+    text = re.sub(r"\s+", " ", text)
+    return text.replace("-", "").casefold()
 
 
 class TermBase:

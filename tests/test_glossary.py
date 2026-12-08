@@ -262,3 +262,40 @@ def test_terms_split_by_a_line_break_match_on_both_sides():
     # A target that never mentions the term is still reported.
     assert base.missing("The Safari\\nZone is awesome!", "Der Park ist toll!") == [
         ("Safari Zone", ["Safari-Zone"])]
+
+
+def test_term_comparison_ignores_box_breaks_capitals_and_hyphens():
+    terms = [
+        {"source": "Prismania Kaufhaus", "target": "Prismania Kaufhaus", "kind": "location"},
+        {"source": "Ghost", "target": "Geist", "kind": "type"},
+        {"source": "Alomomola", "target": "Mamolida", "kind": "species"},
+    ]
+    terms[0]["source"] = "Celadon Dept. Store"
+    base = glossary.TermBase(terms)
+    # The box breaks the name without a hyphen; the term has a space.
+    assert base.missing("Get your items at the Celadon Dept. Store!",
+                        "Hol dir deine Items im Prismania\\nKaufhaus!") == []
+    # Type names appear in capitals in the dex notation.
+    assert base.missing("Works differently for the Ghost-type.",
+                        "Funktioniert bei GEIST-PKMN anders.") == []
+    # A different species name is still reported, capitals or not.
+    assert base.missing("The membrane around Alomomola heals.",
+                        "Die Schicht um MAMOLIDA heilt.") == []
+    assert base.missing("The membrane around Alomomola heals.",
+                        "Die Schicht um es heilt.") == [("Alomomola", ["Mamolida"])]
+
+
+def test_hyphen_joining_is_indistinguishable_from_a_compound():
+    """Documented limitation: ``Arena-\\nLeiter`` reads as ``Arenaleiter``.
+
+    A line-break hyphen joins a word just like the hyphen inside ``Safari-Zone``
+    or ``Poké-Ball``, so the check cannot tell the official compound from two
+    words split at the line. It errs on the side of not reporting a translator
+    who hyphenated a long name, which is the common, harmless case.
+    """
+    terms = [{"source": "Gym Leader", "target": "Arenaleiter", "kind": "character"}]
+    base = glossary.TermBase(terms)
+    assert base.missing("Defeat our Gym\\nLeader!", "Besiege unseren Arena-\\nLeiter!") == []
+    # Two separate words with a real space are still a violation.
+    assert base.missing("Defeat our Gym\\nLeader!", "Besiege unseren Arena Leiter!") == [
+        ("Gym Leader", ["Arenaleiter"])]
