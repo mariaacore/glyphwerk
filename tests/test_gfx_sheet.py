@@ -1,8 +1,11 @@
 """Baked sheet labels on synthetic data: harvest, repaint, fit, pointers."""
+import json
 import struct
+from pathlib import Path
 
 import pytest
 
+from glyphwerk.cli import main
 from glyphwerk.gfx import sheet as sh
 from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
 
@@ -154,7 +157,7 @@ def test_a_source_hash_pins_the_original_pixels():
 def test_a_text_wider_than_the_strip_is_refused():
     rom = make_rom()
     wide = label(new_text="ACACACAC", glyphs=glyphs_c(), tiles=(0, 1, 2, 3), cols=4)
-    with pytest.raises(ValueError, match="needs .*px, strip is"):
+    with pytest.raises(ValueError, match="text runs from|needs .*px"):
         sh.apply(rom, [wide])
 
 
@@ -242,6 +245,15 @@ def _growing_job(**fields) -> sh.SheetLabel:
                 "glyphs": {"A": sh.Glyph(art, 8)}}
     defaults.update(fields)
     return sh.SheetLabel(**defaults)
+
+
+def test_relocation_without_a_free_block_names_the_sheet():
+    rom = bytearray(make_blank_rom())
+    rom.extend(b"\x12" * 0x800)
+    _, stored = decompress_lz77(bytes(rom), SHEET)
+    rom[SHEET + stored:] = b"\x12" * (len(rom) - SHEET - stored)
+    with pytest.raises(ValueError, match="no free block fits the grown sheet"):
+        sh.apply(bytes(rom), [_growing_job(pointers=(PTR,))])
 
 
 def test_relocation_without_listed_pointers_is_refused():
@@ -332,10 +344,11 @@ def test_align_center_puts_the_word_in_the_middle_of_the_clear_range():
     job = label(new_text="AA", align="center", clear_cols=(2, 22),
                 glyphs={"A": sh.Glyph(ART["A"], 6)})
     patched, reports = sh.apply(rom, [job])
-    # "AA" is 11 px of ink, the clear range is 21 px wide, so the line starts at 7.
-    assert reports[0].needed_px == 19        # start 7 plus 12 px of "AA"
-    assert pixel(patched, 9, 2) == SHADES[0]       # A starts at 7, first ink at +2
-    assert pixel(patched, 15, 2) == SHADES[0]      # second A at 13, ink at +2
+    # "AA" is 11 px of ink, the clear range [2, 22) is 20 px wide, so the line
+    # starts at 6 and leaves a 4 px gap on the left and a 5 px gap on the right.
+    assert reports[0].needed_px == 18        # start 6 plus 12 px of "AA"
+    assert pixel(patched, 8, 2) == SHADES[0]       # A starts at 6, first ink at +2
+    assert pixel(patched, 14, 2) == SHADES[0]      # second A at 12, ink at +2
     assert pixel(patched, 2, 2) == BG
 
 
@@ -344,14 +357,14 @@ def test_align_center_ignores_the_whole_trailing_gap_of_a_wide_cell():
     rom = make_rom()
     # "C" is five columns of ink in an eight-pixel cell, so the unused gap is
     # three pixels, not one. Counting the whole advance and subtracting the gap
-    # of the *last* glyph gives 13 px of line for a 21 px clear range, so the
-    # line starts at column 6 instead of 5.
+    # of the *last* glyph gives 13 px of line for a 20 px clear range, so the
+    # line starts at column 5 instead of 4, and the last C ends at 18 < 22.
     job = label(new_text="CC", align="center", clear_cols=(2, 22),
                 glyphs={"C": sh.Glyph(ART["C"], 8)})
     patched, reports = sh.apply(rom, [job])
-    assert reports[0].needed_px == 22       # start 6 plus 16 px of advances
-    assert pixel(patched, 7, 2) == SHADES[0]       # first C at 6, ink at +1
-    assert pixel(patched, 15, 2) == SHADES[0]      # second C at 14, ink at +1
+    assert reports[0].needed_px == 21       # start 5 plus 16 px of advances
+    assert pixel(patched, 6, 2) == SHADES[0]       # first C at 5, ink at +1
+    assert pixel(patched, 14, 2) == SHADES[0]      # second C at 13, ink at +1
     assert pixel(patched, 5, 2) == BG
 
 
@@ -473,3 +486,88 @@ def test_a_growing_batch_names_every_job_that_forgot_to_relocate():
                            glyphs={"A": sh.Glyph(art, 8)})
     with pytest.raises(ValueError, match="needs-flag: compressed sheet grows"):
         sh.apply(rom, [moving])
+
+def test_a_centred_word_missing_its_last_letter_names_the_letter():
+    rom = make_rom()
+    job = label(new_text="AZ", align="center", clear_cols=(2, 22),
+                glyphs=glyphs_c())
+    with pytest.raises(ValueError, match="no glyph for 'Z'"):
+        sh.apply(rom, [job])
+
+
+def test_a_centred_word_wider_than_the_clear_range_is_refused():
+    """The exclusive clear range is the limit; cutting the word off is not."""
+    rom = make_rom(width_tiles=8)
+    job = label(new_text="ACAC", align="center", clear_cols=(2, 18),
+                glyphs=glyphs_c(), tiles=(0, 1, 2, 3, 4, 5, 6, 7))
+    with pytest.raises(ValueError, match="clear range is only 16px wide"):
+        sh.apply(rom, [job])
+
+
+def _proportional_strip() -> sh.Strip:
+    columns = [[BG] * 8 for _ in range(32)]
+    for x0, char in ((2, "A"), (10, "B"), (18, "A")):
+        for gy, row in enumerate(ART[char]):
+            for gx, cell in enumerate(row):
+                if cell == "#":
+                    columns[x0 + gx][TOP + gy] = SHADES[gy]
+    return sh.Strip(tuple(tuple(column) for column in columns), BG)
+
+
+def test_a_proportional_job_measures_word_and_letter_gaps_apart():
+    job = sh.SheetLabel.from_dict({
+        "name": "prop", "sheet": "0x400", "tiles": [0, 1, 2, 3], "cols": 4,
+        "text": "A B A", "new_text": "A B A", "proportional": True,
+        "background": BG, "rows": [TOP, TOP + 5]}, "jobs.json")
+    font = sh._font(job, _proportional_strip())
+    # Every gap is 8 px; three of them belong to the word space, so 5 remain.
+    assert font.glyphs["A"].advance == 5
+    assert font.glyphs["B"].advance == 5
+
+
+def test_proportional_and_monospace_contradict_each_other():
+    with pytest.raises(ValueError, match="proportional and monospace"):
+        sh.SheetLabel.from_dict({"name": "t", "sheet": SHEET, "tiles": (0,), "new_text": "A",
+                                 "text": "A", "proportional": True,
+                                 "monospace": True}, "jobs.json")
+    with pytest.raises(ValueError, match="proportional needs the visible text"):
+        sh.SheetLabel.from_dict({"name": "t", "sheet": SHEET, "tiles": (0,), "new_text": "A",
+                                 "proportional": True}, "jobs.json")
+
+
+def _write_job(tmp_path, **kw) -> Path:
+    job = {"name": "cli", "sheet": hex(SHEET), "tiles": [0, 1, 2, 3], "cols": 4,
+           "text": "AB", "new_text": "AC", "background": BG, "rows": [TOP, TOP + 5],
+           "keep_rows": [1, 7], "glyphs": {"C": list(ART["C"])},
+           "capacity": "0x100"}
+    job.update(kw)
+    path = tmp_path / "job.json"
+    path.write_text(json.dumps({"schema_version": 1, "jobs": [job]}), encoding="utf-8")
+    return path
+
+
+def test_cli_sheet_label_dry_run_reports_without_writing(tmp_path, capsys) -> None:
+    rom = tmp_path / "rom.gba"
+    rom.write_bytes(make_rom())
+    job = _write_job(tmp_path)
+    report = tmp_path / "reports" / "label.json"
+    assert main(["gfx", "sheet-label", "--rom", str(rom), "--job", str(job),
+                 "--dry-run", "--report", str(report), "--out-rom", str(tmp_path / "x.gba")]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] and payload["labels"][0]["fits"]
+    assert json.loads(report.read_text(encoding="utf-8"))["dry_run"] is True
+    assert not (tmp_path / "x.gba").exists()
+
+
+def test_cli_harvest_glyphs_writes_the_fragment(tmp_path, capsys) -> None:
+    rom = tmp_path / "rom.gba"
+    rom.write_bytes(make_rom())
+    job = _write_job(tmp_path, new_text="AB")
+    out = tmp_path / "glyphs.json"
+    report = tmp_path / "reports" / "harvest.json"
+    assert main(["gfx", "harvest-glyphs", "--rom", str(rom), "--job", str(job),
+                 "--letters", "AB", "--out", str(out), "--report", str(report)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["letters"] == "AB"
+    assert set(json.loads(out.read_text(encoding="utf-8"))["glyphs"]) == {"A", "B"}
+    assert json.loads(report.read_text(encoding="utf-8"))["letters"] == "AB"

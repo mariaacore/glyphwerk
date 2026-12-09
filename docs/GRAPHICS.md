@@ -120,7 +120,7 @@ those without a script per label.
  "jobs": [{
    "name": "title_start", "sheet": "0xEAE0B4", "tiles": [21,22,23,24,25,26,53,54,55,56,57,58],
    "cols": 12, "source_sha256": "<sha256 of those tiles>", "pointers": ["0x78AB0"],
-   "background": 6, "clear_rows": [0,7], "keep_rows": [1,7],
+   "background": 6, "clear_rows": [0,8], "keep_rows": [1,7],
    "text": "PRESS START", "new_text": "DRÜCKE START",
    "glyphs": {"D": ["######.","##...##","##...##","##...##","######."],
               "Ü": [".#...#.",".......","##...##","##...##","##...##","##...##",".#####."]}}]}
@@ -139,11 +139,15 @@ glyphwerk gfx sheet-label --rom base.gba --job labels/title_start.json \
   German needs but English never had. A strip with an outline or shadow row
   cannot be split into glyph runs, so it passes `font`
   (`{"top","height","shades","space","start"}`) plus every glyph instead.
-- **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted;
+- **Painting:** `clear_rows`/`clear_cols` say which rectangle is repainted, `[start, end)` with an exclusive end (so `[0,8]` is all eight tile rows);
   `keep_rows` protects a border that runs through the text band. Defaults are
   the measured text box, so a frame outside the band is never touched.
   `align: "center"` centres the line in `clear_cols` instead of starting at
-  `start`. `clear: "ink"` repaints only pixels of the old letterforms (the
+  `start`; a line that cannot fit the clear range is refused instead of being
+  cut off silently. `proportional: true` measures a line whose gaps mix letter
+  and word spacing (`insets` says how far a cell starts left of its ink), and
+  `monospace: true` fits one pitch per letter; neither combines with a
+  hand-written `font`. `clear: "ink"` repaints only pixels of the old letterforms (the
   font's shades plus every index found in the measured old art, so a fixed
   highlight index cannot survive as a ghost), which
   keeps a plaque's rounded corners and any scenery colour inside the box while

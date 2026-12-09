@@ -32,6 +32,7 @@ from glyphwerk.gfx.stripfont import (
     StripFont,
     build_font,
     fit_pitch,
+    fit_proportional,
     render,
     reproduces,
 )
@@ -121,6 +122,8 @@ class SheetLabel:
     source_sha256: str | None = None
     relocate: bool = False
     monospace: bool = False
+    proportional: bool = False
+    insets: dict[str, int] = field(default_factory=dict)
     max_pitch: int = 8
 
     @classmethod
@@ -151,6 +154,10 @@ class SheetLabel:
             raise ValueError(f"{where}: align must be 'left' or 'center', not {align!r}")
         if align == "center" and row.get("start") is not None:
             raise ValueError(f"{where}: align='center' and start= contradict each other")
+        if row.get("proportional") and row.get("monospace"):
+            raise ValueError(f"{where}: proportional and monospace contradict each other")
+        if row.get("proportional") and not row.get("text"):
+            raise ValueError(f"{where}: proportional needs the visible text to measure")
         return cls(
             name=str(row["name"]), sheet=_offset(row["sheet"]), tiles=tiles, cols=int(cols),
             new_text=str(row["new_text"]), text=row.get("text"),
@@ -159,11 +166,14 @@ class SheetLabel:
             keep_rows=tuple(row.get("keep_rows", ())), clear_rows=clear, clear_cols=cols_clear,
             clear=mode, align=align,
             space=row.get("space"), start=row.get("start"),
-            capacity=row.get("capacity"),
+            capacity=_offset(row["capacity"]) if row.get("capacity") is not None else None,
             pointers=tuple(_offset(p) for p in row.get("pointers", ())),
             source_sha256=row.get("source_sha256"),
             relocate=bool(row.get("relocate", False)),
             monospace=bool(row.get("monospace", False)),
+            proportional=bool(row.get("proportional", False)),
+            insets={str(char): int(value)
+                    for char, value in (row.get("insets") or {}).items()},
             max_pitch=int(row.get("max_pitch", 8)),
         )
 
@@ -208,17 +218,36 @@ class LabelReport:
                 "pointers_rewritten": [f"{site:#x}" for site in self.rewritten_pointers]}
 
 
-def _centred(font: StripFont, label: SheetLabel, strip: Strip) -> StripFont:
-    """Put the rendered line in the middle of the clear range."""
-    left, right = label.clear_cols or (0, strip.width)
+def _ink_width(font: StripFont, text: str) -> int:
+    """The width the line really inks, without the trailing cell gap."""
     # The trailing gap after the last glyph is not ink, so it is not width. The
     # cell is wider than the letter when the advance leaves a gap of ``g``
     # pixels; subtracting 1 was only right for ``g == 1``.
-    text_px = font.measure(label.new_text)
-    if label.new_text and label.new_text[-1] != " ":
-        glyph = font.glyphs[label.new_text[-1]]
-        text_px -= glyph.advance - len(glyph.rows[0])
-    start = left + (right - left + 1 - text_px) // 2
+    width = font.measure(text)
+    if text and text[-1] != " ":
+        glyph = font.glyphs.get(text[-1])
+        # A missing letter is the caller's error, not a reason to guess a width.
+        if glyph is not None:
+            width -= glyph.advance - len(glyph.rows[0])
+    return width
+
+
+def _centred(font: StripFont, label: SheetLabel, strip: Strip) -> StripFont:
+    """Put the rendered line in the middle of the clear range.
+
+    ``clear_cols`` is ``[start, end)`` - exactly the columns :func:`paint`
+    replaces - so the usable width is ``right - left``, not ``right - left + 1``.
+    """
+    if font.missing(label.new_text):
+        # The caller turns this into the named "no glyph for ..." error; a
+        # KeyError here would hide which letter is missing.
+        return font
+    left, right = label.clear_cols or (0, strip.width)
+    text_px = _ink_width(font, label.new_text)
+    if text_px > right - left:
+        raise ValueError(f"{label.name}: text needs {text_px}px but the clear range "
+                         f"is only {right - left}px wide")
+    start = left + (right - left - text_px) // 2
     return font.__class__(font.glyphs, font.top, font.height, font.shades,
                           font.background, font.space, start)
 
@@ -245,6 +274,8 @@ def _font(label: SheetLabel, strip: Strip):
         raise ValueError(f"{label.name}: a known text or an explicit font is required")
     if label.monospace:
         font = fit_pitch(strip, label.text, rows=label.rows, max_pitch=label.max_pitch)
+    elif label.proportional:
+        font = fit_proportional(strip, label.text, rows=label.rows, insets=label.insets)
     else:
         font = build_font(strip, label.text,
                           rows=label.rows,
@@ -320,6 +351,12 @@ def repaint(sheet: Sheet, label: SheetLabel) -> tuple[bytes, LabelReport]:
     strip = Strip.from_tiles(block, list(range(len(label.tiles))), cols=label.cols,
                              background=label.background)
     font = _font(label, strip)
+    left, right = label.clear_cols or (0, strip.width)
+    text_px = _ink_width(font, label.new_text)
+    if font.start < left or font.start + text_px > right:
+        raise ValueError(f"{label.name}: text runs from x={font.start} to "
+                         f"x={font.start + text_px} but the clear range is "
+                         f"{left}..{right} (end exclusive)")
     edited = paint(strip, font, label)
     new_block = edited.to_tiles(list(range(len(label.tiles))), cols=label.cols)
     raw = bytearray(sheet.raw)
@@ -471,7 +508,12 @@ def apply(rom: bytes, labels: list[SheetLabel]) -> tuple[bytes, list[LabelReport
                                  f"needs the sheet's pointers in the job")
             allocator = PoolAllocator(patched, min_run=len(packed) + 64,
                                       reserved_ranges=graphic_lock_ranges(patched))
-            placed = allocator.alloc(len(packed) + 32, align=4) + 16
+            try:
+                placed = allocator.alloc(len(packed) + 32, align=4) + 16
+            except MemoryError as exc:
+                raise ValueError(
+                    f"{', '.join(label.name for label in group)}: no free block "
+                    f"fits the grown sheet ({len(packed)} bytes): {exc}") from exc
             if placed + len(packed) > len(patched):
                 raise ValueError(f"sheet {offset:#x}: relocation target {placed:#x} "
                                  f"is outside the ROM")
