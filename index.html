@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Glyphwerk – Werkstatt</title>
+<style>
+:root { color-scheme: light dark; --ink:#1b1b1b; --muted:#6a6a6a; --line:#dcdcdc;
+        --bg:#fbfaf8; --card:#fff; --ok:#1a7f37; --fix:#b34a00; --accent:#2f5d9a; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink:#eaeaea; --muted:#a0a0a0; --line:#333; --bg:#161616; --card:#1f1f1f;
+          --ok:#5cc79c; --fix:#f2905a; }
+}
+* { box-sizing: border-box; }
+body { margin:0; padding:0 0 4rem; background:var(--bg); color:var(--ink);
+       font:16px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 46rem; margin:0 auto; padding: 1.5rem 1rem 0; }
+h1 { font-size:1.35rem; margin:0 0 .25rem; }
+h1 small { font-weight:400; color:var(--muted); font-size:.85rem; display:block; margin-top:.35rem; }
+.banner { margin:1rem 0; padding:.7rem .8rem; border-left:4px solid var(--fix);
+          background:var(--card); font-size:.9rem; }
+.meter { display:flex; align-items:center; gap:.7rem; margin:1.2rem 0 .2rem;
+         font-size:.85rem; color:var(--muted); }
+progress { flex:1; height:.6rem; }
+[data-status] { white-space:nowrap; }
+[data-cards] { display:grid; gap:1rem; margin-top:1.2rem; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:.6rem; padding:1rem; }
+.head { display:flex; justify-content:space-between; align-items:center; gap:.5rem;
+        font-size:.75rem; color:var(--muted); }
+.chip { border:1px solid var(--line); border-radius:999px; padding:.05rem .5rem; }
+.id { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; }
+.text .raw { font-family:ui-monospace, SFMono-Regular, Menlo, monospace;
+             font-size:.95rem; margin:.6rem 0 .4rem; white-space:pre-wrap; word-break:break-word; }
+.esc { color:var(--accent); }
+.tag { color:var(--muted); opacity:.8; font-size:.8em; }
+.preview { border-top:1px dashed var(--line); padding-top:.5rem; margin:.4rem 0 0; }
+.pline { margin:0; min-height:1.3em; white-space:pre-wrap; word-break:break-word; }
+.pagebreak { font-size:.7rem; color:var(--muted); text-transform:uppercase;
+             letter-spacing:.08em; margin:.4rem 0 .2rem; }
+button { font:inherit; border-radius:.45rem; border:1px solid var(--line);
+         background:transparent; color:inherit; padding:.45rem .8rem; cursor:pointer; }
+button:hover { border-color:var(--muted); }
+button.link { border:0; padding:.2rem 0; color:var(--accent); font-size:.85rem; }
+button.ok[aria-pressed="true"] { border-color:var(--ok); color:var(--ok); font-weight:600; }
+button.fix[aria-pressed="true"] { border-color:var(--fix); color:var(--fix); font-weight:600; }
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.verdicts { display:flex; gap:.5rem; margin:.6rem 0 0; }
+.source { margin-top:.5rem; font-size:.9rem; }
+.rom { color:var(--muted); font-size:.85rem; margin:.2rem 0 .8rem; font-family:ui-monospace,monospace;
+       overflow-wrap:anywhere; }
+.rom.warn { color:var(--fix); font-weight:600; }
+textarea { width:100%; min-height:4.5rem; margin-top:.6rem; font:inherit; padding:.5rem;
+           border-radius:.45rem; border:1px solid var(--line); background:transparent; color:inherit; }
+.session { text-align:center; display:grid; gap:.7rem; justify-items:center; }
+.hint { color:var(--muted); font-size:.85rem; margin:0; }
+[data-summary] { margin-top:1.5rem; background:var(--card); border:1px solid var(--line);
+                 border-radius:.6rem; padding:1rem; display:grid; gap:.6rem; }
+[data-summary] h2 { font-size:1.05rem; margin:0; }
+[data-summary] input { font:inherit; padding:.5rem; border-radius:.45rem;
+                       border:1px solid var(--line); background:transparent; color:inherit; }
+footer { max-width:46rem; margin:2rem auto 0; padding:0 1rem; font-size:.8rem; color:var(--muted); }
+footer p { margin:.3rem 0; }
+</style>
+</head>
+<body>
+<main data-workshop>
+  <h1>Glyphwerk – Werkstatt
+    <small>Zehn Karten, zwei Urteile, kein Konto, keine Installation. Du siehst
+      deutsche Zeilen aus einer Fan-Übersetzung, die noch von Menschen geprüft
+      werden muss.</small>
+  </h1>
+
+  <p class="rom" data-rom>Quelle: wird geladen …</p>
+
+  <p class="banner" data-banner hidden></p>
+
+  <div class="meter">
+    <progress value="0" max="1" data-progress></progress>
+    <span data-status>lädt …</span>
+  </div>
+
+  <div data-cards></div>
+  <section data-summary hidden></section>
+</main>
+
+<footer>
+  <p><strong>Was du hier tust:</strong> „Passt“ heißt, die Zeile ist in Ordnung.
+    „Ändern“ heißt, sie braucht einen besseren Vorschlag – schreib ihn dazu,
+    wenn du magst.</p>
+  <p><strong>Was hier nicht passiert:</strong> kein Download, kein Upload, kein
+    Konto. Urteile bleiben in deinem Browser, bis du sie exportierst und selbst
+    weiterschickst. <button class="link" data-finish>Runde beenden und Urteile exportieren</button></p>
+  <p><strong>Herkunft:</strong> Textentwürfe stammen von einem Sprachmodell und
+    sind als solche markiert; jede Bestätigung durch Menschen zählt einzeln.</p>
+</footer>
+
+<script>window.__GLYPHWERK_CARDS__={"format":"glyphwerk-review-cards/1","catalog_sha256":"0000000000000000000000000000000000000000000000000000000000000000","language":"de","entries":12,"translated":12,"skipped":0,"cards":[{"id":"demo.dialog.1","category":"Dialog","source":"This door is locked.\\nThe guard carries the key.","target":"Diese Tür ist verschlossen.\\nDer Wächter trägt den Schlüssel."},{"id":"demo.battle.1","category":"Kampf","source":"Wild {POKEMON} appeared!","target":"Ein wildes {POKEMON} erscheint!"},{"id":"demo.item.1","category":"Item","source":"You found a POTION!\\pPut it in the BAG?","target":"Du findest einen Trank!\\pIn den Beutel legen?"},{"id":"demo.sign.1","category":"Schild","source":"ROUTE 1\\n[left] CITY   [right] FOREST","target":"ROUTE 1\\n[left] STADT   [right] WALD"},{"id":"demo.menu.1","category":"Menü","source":"Save the game?\\n[yes]   [no]","target":"Spiel speichern?\\n[ja]   [nein]"},{"id":"demo.trainer.1","category":"Trainer","source":"TRAINER TIM wants to battle!\\nTRAINER TIM sent out {POKEMON}!","target":"TRAINER TIM will kämpfen!\\nTRAINER TIM schickt {POKEMON} in den Kampf!"},{"id":"demo.move.1","category":"Attacke","source":"A strong hit that may\\nmake the target flinch.","target":"Ein harter Treffer, der das\\nZiel zurückschrecken lässt."},{"id":"demo.level.1","category":"Level","source":"{POKEMON} grew to LV. 17!\\n[#0001] learned a new move.","target":"{POKEMON} erreicht LV. 17!\\n[#0001] erlernt eine neue Attacke."},{"id":"demo.status.1","category":"Status","source":"The foe's {POKEMON} is\\lparalysed! It may not move.\\pUse a healing item?","target":"Das gegnerische {POKEMON}\\list gelähmt! Es setzt vielleicht aus.\\pHeilmittel benutzen?"},{"id":"demo.pc.1","category":"PC","source":"Which PC should be used?\\n[withdraw] [deposit]","target":"Welcher PC soll benutzt werden?\\n[holen] [ablegen]"},{"id":"demo.map.1","category":"Karte","source":"CITY MAP\\nYou are here: OLD TOWN","target":"STADTKARTE\\nDu bist hier: ALTSTADT"},{"id":"demo.wrap.1","category":"Fließtext","source":"A long sentence that the game\\lbreaks by itself and keeps\\lgoing for three lines.","target":"Ein langer Satz, den das Spiel\\lselbst umbricht und über\\ldrei Zeilen weiterführt."}],"demo":true};</script>
+<script type="module">
+// Zero-install review workshop: ten cards, two verdicts, no account.
+//
+// The page is public code; the game text it shows comes from `cards.json`
+// next to it (built by werkzeuge/review_webdata.py) and is never committed.
+// Without that file the page falls back to `demo-cards.json`, which holds
+// invented sentences only.
+//
+// A single self-contained HTML file (built by `build-standalone.mjs`) sets
+// `globalThis.__GLYPHWERK_CARDS__` before this module runs; then no fetch is
+// attempted at all and the page works from `file://`.
+//
+// Verdicts live in localStorage and leave the browser only through the
+// export button, which writes the same JSON shape `werkzeuge/review_apply.py`
+// already validates.
+
+export const SESSION_SIZE = 10;
+export const STATE_KEY = "glyphwerk.review.workshop.v1";
+export const ESCAPES = ["\\n", "\\l", "\\p"];
+
+/** Split game text into text, escape and colour-tag runs.
+
+ * Nothing here interprets markup; the caller renders every run as text, so
+ * a crafted catalog value cannot inject HTML.
+ */
+export function segments(value) {
+  const runs = [];
+  let buffer = "";
+  let index = 0;
+  const flush = () => {
+    if (buffer) {
+      runs.push({ kind: "text", value: buffer });
+      buffer = "";
+    }
+  };
+  while (index < value.length) {
+    const rest = value.slice(index);
+    const escape = ESCAPES.find((token) => rest.startsWith(token));
+    const tag = /^\[#[0-9A-Fa-f]{4}\]/.exec(rest);
+    if (escape) {
+      flush();
+      runs.push({ kind: "esc", value: escape });
+      index += escape.length;
+    } else if (tag) {
+      flush();
+      runs.push({ kind: "tag", value: tag[0] });
+      index += tag[0].length;
+    } else {
+      buffer += value[index];
+      index += 1;
+    }
+  }
+  flush();
+  return runs;
+}
+
+/** Lay the text out the way the game does: `\p` starts a new page. */
+export function paginate(value) {
+  const pages = [{ lines: [] }];
+  let line = "";
+  for (const run of segments(value)) {
+    if (run.kind === "tag") continue;
+    if (run.kind === "esc" && (run.value === "\\n" || run.value === "\\l")) {
+      pages.at(-1).lines.push(line);
+      line = "";
+    } else if (run.kind === "esc") {
+      pages.at(-1).lines.push(line);
+      line = "";
+      pages.push({ lines: [] });
+    } else {
+      line += run.value;
+    }
+  }
+  pages.at(-1).lines.push(line);
+  return pages;
+}
+
+/** Validate a cards payload. A silent half-load would spoil every verdict. */
+export function readCards(payload) {
+  if (!payload || typeof payload !== "object") throw new Error("cards.json is not an object");
+  const sha = payload.catalog_sha256;
+  if (typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)) {
+    throw new Error("cards.json has no catalog_sha256");
+  }
+  if (!Array.isArray(payload.cards)) throw new Error("cards.json has no cards");
+  const seen = new Set();
+  for (const card of payload.cards) {
+    if (!card || typeof card !== "object") throw new Error("card is not an object");
+    if (typeof card.id !== "string" || !card.id) throw new Error("card has no id");
+    if (typeof card.target !== "string") throw new Error(`card ${card.id} has no target`);
+    if (typeof card.source !== "string") throw new Error(`card ${card.id} has no source`);
+    if (seen.has(card.id)) throw new Error(`duplicate card ${card.id}`);
+    seen.add(card.id);
+  }
+  if (payload.rom != null) {
+    const rom = payload.rom;
+    if (typeof rom.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(rom.sha256)) {
+      throw new Error("cards.json rom.sha256 is not a SHA-256 digest");
+    }
+    if (!Number.isInteger(rom.size) || rom.size < 1) {
+      throw new Error("cards.json rom.size is not a positive number of bytes");
+    }
+  }
+  return {
+    sha,
+    cards: payload.cards,
+    entries: Number(payload.entries) || payload.cards.length,
+    translated: Number(payload.translated) || payload.cards.length,
+    rom: payload.rom || null,
+  };
+}
+
+/**
+ * One line naming the game build the cards came from.
+ *
+ * A workshop that does not say which ROM it shows cannot be trusted with a
+ * verdict: the same id means a different line on another build. A payload
+ * without provenance is not hidden behind a blank line; it says so.
+ */
+export function romLabel(rom) {
+  if (!rom) return "Herkunft unbekannt: das Kartenpaket nennt keine ROM.";
+  const name = rom.name || "ROM ohne Dateinamen";
+  const mib = `${(rom.size / 1048576).toFixed(1).replace(".", ",")} MiB`;
+  return `Quelle: ${name} · ${mib} · SHA-256 ${rom.sha256.slice(0, 12)}…`;
+}
+
+/**
+ * A payload that a standalone build embedded into the page, instead of a
+ * response body. Same validation as `readCards`; `demo` stays whatever the
+ * builder wrote into the payload.
+ */
+export function readEmbedded(payload) {
+  return { ...readCards(payload), demo: Boolean(payload.demo) };
+}
+
+/** The ten cards of one sitting, and where the next sitting starts. */
+export function sliceSession(cards, cursor, size = SESSION_SIZE) {
+  const start = Math.max(0, Math.min(cursor, cards.length));
+  return { cards: cards.slice(start, start + size), next: start + size };
+}
+
+/** Counts over the whole catalog, not only the visible session. */
+export function tally(decisions, entries) {
+  let ok = 0;
+  let fix = 0;
+  for (const verdict of Object.values(decisions)) {
+    if (verdict === "ok") ok += 1;
+    else if (verdict === "fix") fix += 1;
+  }
+  return { ok, fix, decided: ok + fix, open: Math.max(0, entries - ok - fix) };
+}
+
+/**
+ * Counts limited to the cards this page actually shipped.
+ *
+ * `l10n review-pack --limit` ships a slice of the catalog, so the shipped file
+ * may hold 10 cards of 12 780 entries. Counting against `entries` then showed
+ * "0 von 12 780 bestätigt" next to ten cards, and the bar never moved. The
+ * denominator is the shipment; decisions for ids outside it (an earlier,
+ * wider shipment) are ignored here but stay in the export.
+ */
+export function tallyShipped(decisions, cards) {
+  const ids = new Set(cards.map((card) => card.id));
+  let ok = 0;
+  let fix = 0;
+  for (const [id, verdict] of Object.entries(decisions)) {
+    if (!ids.has(id)) continue;
+    if (verdict === "ok") ok += 1;
+    else if (verdict === "fix") fix += 1;
+  }
+  return { ok, fix, decided: ok + fix, open: Math.max(0, cards.length - ok - fix) };
+}
+
+/** The download payload; `review_apply.py` reads catalog_sha256 and decisions. */
+export function exportPayload({ sha, decisions, entries, reviewer, comments }) {
+  const counts = tally(decisions, entries);
+  return {
+    format: "glyphwerk-review-decisions/1",
+    catalog_sha256: sha,
+    language: "de",
+    counts: { ok: counts.ok, fix: counts.fix },
+    decided: counts.decided,
+    entries,
+    reviewer: reviewer || "",
+    decisions: { ...decisions },
+    comments: { ...comments },
+  };
+}
+
+/** Merge a stored state into a fresh one, dropping a stale catalog. */
+export function adoptState(stored, sha) {
+  const fresh = { sha, cursor: 0, decisions: {}, comments: {}, reviewer: "" };
+  if (!stored || typeof stored !== "object") return { state: fresh, stale: false };
+  if (stored.sha !== sha) return { state: { ...fresh, reviewer: stored.reviewer || "" }, stale: true };
+  return {
+    state: {
+      sha,
+      cursor: Number(stored.cursor) || 0,
+      decisions: stored.decisions && typeof stored.decisions === "object" ? stored.decisions : {},
+      comments: stored.comments && typeof stored.comments === "object" ? stored.comments : {},
+      reviewer: typeof stored.reviewer === "string" ? stored.reviewer : "",
+    },
+    stale: false,
+  };
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderTarget(value, withPreview) {
+  const wrap = el("div", "text");
+  const raw = el("p", "raw");
+  for (const run of segments(value)) {
+    raw.append(el("span", run.kind, run.value));
+  }
+  wrap.append(raw);
+  if (!withPreview) return wrap;
+  const preview = el("div", "preview");
+  for (const [index, page] of paginate(value).entries()) {
+    if (index) preview.append(el("div", "pagebreak", "neue Seite"));
+    for (const line of page.lines) preview.append(el("p", "pline", line || "\u00a0"));
+  }
+  wrap.append(preview);
+  return wrap;
+}
+
+function loadState() {
+  try {
+    return JSON.parse(localStorage.getItem(STATE_KEY) || "null");
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveState(state) {
+  try {
+    localStorage.setItem(STATE_KEY, JSON.stringify(state));
+  } catch (_) {
+    /* private mode: verdicts stay in memory for this sitting */
+  }
+}
+
+function download(payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 1) + "\n"], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "review_decisions.json";
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function recallReviewer() {
+  try {
+    return localStorage.getItem("glyphwerk.review.reviewer") || "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function rememberReviewer(name) {
+  try {
+    localStorage.setItem("glyphwerk.review.reviewer", name);
+  } catch (_) {
+    /* private mode or file://: the name lasts for this sitting */
+  }
+}
+
+async function load() {
+  const embedded = globalThis.__GLYPHWERK_CARDS__;
+  if (embedded) return readEmbedded(embedded);
+  for (const [file, demo] of [["cards.json", false], ["demo-cards.json", true]]) {
+    try {
+      const res = await fetch(file, { cache: "no-store" });
+      if (!res.ok) continue;
+      return { ...readCards(await res.json()), demo };
+    } catch (_) {
+      /* try the next file */
+    }
+  }
+  throw new Error("Weder cards.json noch demo-cards.json gefunden.");
+}
+
+function main() {
+  const root = document.querySelector("[data-workshop]");
+  if (!root) return;
+  const list = root.querySelector("[data-cards]");
+  const status = root.querySelector("[data-status]");
+  const banner = root.querySelector("[data-banner]");
+  const progress = root.querySelector("[data-progress]");
+  const summary = root.querySelector("[data-summary]");
+  const origin = root.querySelector("[data-rom]");
+
+  load().then((data) => {
+    const { state: adopted, stale } = adoptState(loadState(), data.sha);
+    const state = adopted;
+    if (origin) {
+      origin.textContent = data.demo
+        ? "Quelle: Demodaten (erfundene Sätze, keine ROM)"
+        : romLabel(data.rom);
+      origin.classList.toggle("warn", !data.demo && !data.rom);
+    }
+    if (data.demo) {
+      banner.hidden = false;
+      banner.textContent = "Demodaten: erfundene Sätze, kein Spieltext. "
+        + "Für echte Karten cards.json neben diese Seite legen.";
+    } else if (stale) {
+      banner.hidden = false;
+      banner.textContent = "Neuer Katalog: die Zähler wurden zurückgesetzt, "
+        + "dein Name bleibt erhalten.";
+    }
+    if (!state.reviewer) {
+      state.reviewer = recallReviewer();
+    }
+
+    const update = () => {
+      const counts = tallyShipped(state.decisions, data.cards);
+      progress.max = data.cards.length;
+      progress.value = counts.decided;
+      status.textContent = `${counts.decided} von ${data.cards.length} Karten entschieden`
+        + ` (${counts.ok} passt, ${counts.fix} zu ändern)`
+        + (data.entries > data.cards.length ? ` – Auszug aus ${data.entries} Zeilen` : "");
+      saveState(state);
+    };
+
+    const renderSession = () => {
+      const session = sliceSession(data.cards, state.cursor);
+      list.replaceChildren();
+      summary.hidden = true;
+      if (!session.cards.length) {
+        // The queue is done, not the review: offer the export instead of a
+        // dead end, because this is exactly the moment a reviewer stops.
+        finish("Alle Karten durch");
+        return;
+      }
+      for (const card of session.cards) {
+        list.append(renderCard(card, state, update));
+      }
+      const footer = el("div", "session");
+      footer.append(el("p", "hint", `${session.cards.length} Karten in dieser Runde. `
+        + "Deine Entscheidung bleibt in diesem Browser, bis du sie exportierst."));
+      const advance = el("button", "primary", "Nächste 10 Karten");
+      advance.addEventListener("click", () => {
+        state.cursor = session.next;
+        saveState(state);
+        renderSession();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+      footer.append(advance);
+      list.append(footer);
+    };
+
+    const finish = (heading = "Runde geschafft") => {
+      const counts = tallyShipped(state.decisions, data.cards);
+      summary.hidden = false;
+      summary.replaceChildren(
+        el("h2", "", heading),
+        el("p", "", `Du hast ${counts.decided} von ${data.cards.length} Karten ein Urteil `
+          + `gegeben: ${counts.ok} passt, ${counts.fix} zu ändern.`),
+      );
+      const name = el("input");
+      name.type = "text";
+      name.placeholder = "Dein Name für die Credits";
+      name.value = state.reviewer;
+      name.addEventListener("input", () => {
+        state.reviewer = name.value.trim();
+        rememberReviewer(state.reviewer);
+        saveState(state);
+      });
+      const exportButton = el("button", "primary", "Urteile exportieren (JSON)");
+      exportButton.addEventListener("click", () => {
+        download(exportPayload({ ...state, entries: data.entries }));
+      });
+      summary.append(name, exportButton);
+
+      const hidden = el("p", "hint");
+      let timer = null;
+      exportButton.addEventListener("click", () => {
+        hidden.textContent = "Datei heruntergeladen. Schick sie an die Adresse, "
+          + "die in der Einladung stand.";
+        clearTimeout(timer);
+        timer = setTimeout(() => { hidden.textContent = ""; }, 8000);
+      });
+      summary.append(hidden);
+    };
+
+    for (const button of document.querySelectorAll("[data-finish]")) {
+      button.addEventListener("click", finish);
+    }
+    renderSession();
+    update();
+  }).catch((error) => {
+    banner.hidden = false;
+    banner.textContent = error.message;
+  });
+}
+
+function renderCard(card, state, update) {
+  const article = el("article", "card");
+  const head = el("div", "head");
+  head.append(el("span", "chip", card.category || "Text"));
+  head.append(el("span", "id", card.id));
+  article.append(head);
+  article.append(renderTarget(card.target, true));
+
+  const source = el("div", "source");
+  source.hidden = true;
+  source.append(renderTarget(card.source, false));
+  const reveal = el("button", "link", "Quelle (EN) anzeigen");
+  reveal.addEventListener("click", () => {
+    source.hidden = !source.hidden;
+    reveal.textContent = source.hidden ? "Quelle (EN) anzeigen" : "Quelle verbergen";
+  });
+  article.append(reveal, source);
+
+  const verdicts = el("div", "verdicts");
+  const comment = el("textarea");
+  comment.placeholder = "Vorschlag oder Begründung (optional)";
+  comment.value = state.comments[card.id] || "";
+  comment.hidden = true;
+  comment.addEventListener("input", () => {
+    const value = comment.value.trim();
+    if (value) state.comments[card.id] = value;
+    else delete state.comments[card.id];
+    update();
+  });
+
+  const decide = (verdict) => {
+    if (state.decisions[card.id] === verdict) delete state.decisions[card.id];
+    else state.decisions[card.id] = verdict;
+    comment.hidden = state.decisions[card.id] !== "fix";
+    for (const button of verdicts.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.verdict === state.decisions[card.id]));
+    }
+    update();
+  };
+  for (const [verdict, label] of [["ok", "Passt"], ["fix", "Ändern"]]) {
+    const button = el("button", verdict === "ok" ? "ok" : "fix", label);
+    button.dataset.verdict = verdict;
+    button.setAttribute("aria-pressed", String(state.decisions[card.id] === verdict));
+    button.addEventListener("click", () => decide(verdict));
+    verdicts.append(button);
+  }
+  comment.hidden = state.decisions[card.id] !== "fix";
+  article.append(verdicts, comment);
+  return article;
+}
+
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", main);
+  } else {
+    main();
+  }
+}
+
+</script>
+</body>
+</html>
