@@ -5,6 +5,7 @@
 ### Zero-install review workshop
 - `web/review/` is a static page for community review: ten cards, two verdicts (`Passt` / `Ändern`), no account, no download, no Python. Escapes and the game's line/page layout are shown side by side, the source is revealed on request, and a comment field opens on `Ändern`.
 - The page holds no game text. It fetches `cards.json` built by `l10n review-pack` from the private catalog, and falls back to invented `demo-cards.json` when that file is missing. Verdicts stay in `localStorage`; the export is the same `catalog_sha256` + `decisions` shape the apply step already validates.
+- The export keeps the catalog's language instead of assuming German, the download link is revoked only after the browser started it, and the "done" buttons no longer receive the click event as their heading. `decided_ids` refuses a `--skip` export whose `catalog_sha256` does not match the catalog being packed, so verdicts from an older catalog cannot hide fresh cards.
 - Card order is a stable pseudo-random spread keyed by the catalog hash; `--skip` drops ids a previous export decided and `--limit` bounds the shipment.
 - See [docs/REVIEW_WORKSHOP.md](docs/REVIEW_WORKSHOP.md).
 

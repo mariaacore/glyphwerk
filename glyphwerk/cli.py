@@ -572,11 +572,11 @@ def _cmd_l10n(args: argparse.Namespace) -> int:
         if not args.out:
             raise SystemExit("l10n review-pack needs --out")
         skip: set[str] = set()
+        catalog_sha = sha256(Path(args.catalog).read_bytes())
         for path in args.skip or ():
-            skip |= review.decided_ids(path)
+            skip |= review.decided_ids(path, catalog_sha256=catalog_sha)
         payload = review.review_cards(
-            catalog, sha256(Path(args.catalog).read_bytes()),
-            limit=args.limit, skip=skip)
+            catalog, catalog_sha, limit=args.limit, skip=skip)
         _out(args.out).write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
                                   encoding="utf-8", newline="\n")
         print(json.dumps({

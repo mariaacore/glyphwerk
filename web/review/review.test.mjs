@@ -85,6 +85,8 @@ const exported = exportPayload({ sha: SHA, decisions, entries: 120,
                                 reviewer: "  Test ", comments: { b: "besser" } });
 assert.equal(exported.catalog_sha256, SHA);
 assert.equal(exported.language, "de");
+// A sheet cut from another catalog keeps that language instead of claiming German.
+assert.equal(exportPayload({ sha: SHA, decisions: {}, entries: 1, language: "fr" }).language, "fr");
 assert.deepEqual(exported.counts, { ok: 2, fix: 1 });
 assert.deepEqual(exported.decisions, decisions);
 assert.deepEqual(exported.comments, { b: "besser" });

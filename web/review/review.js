@@ -87,8 +87,10 @@ export function readCards(payload) {
     if (seen.has(card.id)) throw new Error(`duplicate card ${card.id}`);
     seen.add(card.id);
   }
+  const language = payload.language;
   return {
     sha,
+    language: typeof language === "string" && language ? language : "de",
     cards: payload.cards,
     entries: Number(payload.entries) || payload.cards.length,
     translated: Number(payload.translated) || payload.cards.length,
@@ -113,12 +115,14 @@ export function tally(decisions, entries) {
 }
 
 /** The download payload; `review_apply.py` reads catalog_sha256 and decisions. */
-export function exportPayload({ sha, decisions, entries, reviewer, comments }) {
+export function exportPayload({ sha, decisions, entries, reviewer, comments, language }) {
   const counts = tally(decisions, entries);
   return {
     format: "glyphwerk-review-decisions/1",
     catalog_sha256: sha,
-    language: "de",
+    // The sheet speaks the language of the catalog it was cut from; a German
+    // default is only the fallback for the checked-in demo cards.
+    language: language || "de",
     counts: { ok: counts.ok, fix: counts.fix },
     decided: counts.decided,
     entries,
@@ -192,7 +196,8 @@ function download(payload) {
   anchor.href = url;
   anchor.download = "review_decisions.json";
   anchor.click();
-  URL.revokeObjectURL(url);
+  // Revoking in the same tick can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function load() {
@@ -288,7 +293,7 @@ function main() {
       });
       const exportButton = el("button", "primary", "Urteile exportieren (JSON)");
       exportButton.addEventListener("click", () => {
-        download(exportPayload({ ...state, entries: data.entries }));
+        download(exportPayload({ ...state, entries: data.entries, language: data.language }));
       });
       summary.append(name, exportButton);
 
@@ -304,7 +309,8 @@ function main() {
     };
 
     for (const button of document.querySelectorAll("[data-finish]")) {
-      button.addEventListener("click", finish);
+      // Passing `finish` directly would make the click event its `heading`.
+      button.addEventListener("click", () => finish());
     }
     renderSession();
     update();

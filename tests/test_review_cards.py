@@ -140,3 +140,17 @@ def test_the_page_logic_passes_its_node_self_test() -> None:
                          capture_output=True, text=True, cwd=ROOT, check=False)
     assert run.returncode == 0, run.stderr
     assert "review.test.mjs: ok" in run.stdout
+
+
+def test_decided_ids_refuses_an_export_from_another_catalog(tmp_path: Path) -> None:
+    stale = tmp_path / "decisions.json"
+    stale.write_text(json.dumps({"catalog_sha256": "b" * 64,
+                                 "decisions": {"a": "ok"}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="cut from catalog"):
+        decided_ids(stale, catalog_sha256=SHA)
+    # The same export is fine when nobody pins a catalog, and a matching hash passes.
+    assert decided_ids(stale) == {"a"}
+    fresh = tmp_path / "fresh.json"
+    fresh.write_text(json.dumps({"catalog_sha256": SHA, "decisions": {"a": "ok"}}),
+                     encoding="utf-8")
+    assert decided_ids(fresh, catalog_sha256=SHA) == {"a"}

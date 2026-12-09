@@ -118,12 +118,31 @@ def card_order_key(catalog_sha: str, entry_id: str) -> str:
     return hashlib.sha256(f"{catalog_sha}:{entry_id}".encode()).hexdigest()
 
 
-def decided_ids(path: str | Path) -> set[str]:
-    """Read decided ids from a workshop export (``decisions``) or an ``ids`` list."""
+def decided_ids(
+    path: str | Path, *, catalog_sha256: str | None = None
+) -> set[str]:
+    """Read decided ids from a workshop export (``decisions``) or an ``ids`` list.
+
+    ``catalog_sha256`` pins the catalog the export belongs to. Verdicts about
+    ids from another catalog would silently hide fresh cards, so a mismatch is
+    refused instead of guessed. A bare ``ids`` list carries no hash and is
+    accepted as before.
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if isinstance(data, list):
         return {str(item) for item in data}
     if isinstance(data, dict) and isinstance(data.get("decisions"), dict):
+        exported = data.get("catalog_sha256")
+        if (
+            catalog_sha256 is not None
+            and isinstance(exported, str)
+            and exported != ""
+            and exported != catalog_sha256
+        ):
+            raise ValueError(
+                f"{path}: export was cut from catalog {exported[:12]}, "
+                f"not {catalog_sha256[:12]}"
+            )
         return {str(key) for key in data["decisions"]}
     if isinstance(data, dict) and isinstance(data.get("ids"), list):
         return {str(item) for item in data["ids"]}
