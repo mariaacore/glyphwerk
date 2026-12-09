@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from glyphwerk.cli import main
 from glyphwerk.review import CARD_FORMAT, decided_ids, review_cards
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -154,3 +155,26 @@ def test_decided_ids_refuses_an_export_from_another_catalog(tmp_path: Path) -> N
     fresh.write_text(json.dumps({"catalog_sha256": SHA, "decisions": {"a": "ok"}}),
                      encoding="utf-8")
     assert decided_ids(fresh, catalog_sha256=SHA) == {"a"}
+
+def test_cli_review_pack_writes_cards_and_refuses_a_stale_skip(tmp_path: Path) -> None:
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps(_catalog([_entry(1), _entry(2)])), encoding="utf-8")
+    out = tmp_path / "cards.json"
+    assert main(["l10n", "review-pack", "--catalog", str(catalog), "--out", str(out)]) == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert sorted(card["id"] for card in payload["cards"]) == ["str.0001", "str.0002"]
+
+    sha = hashlib.sha256(catalog.read_bytes()).hexdigest()
+    skip = tmp_path / "skip.json"
+    skip.write_text(json.dumps({"catalog_sha256": sha,
+                                "decisions": {"str.0001": "ok"}}), encoding="utf-8")
+    assert main(["l10n", "review-pack", "--catalog", str(catalog), "--out", str(out),
+                 "--skip", str(skip)]) == 0
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert [card["id"] for card in payload["cards"]] == ["str.0002"]
+
+    stale = tmp_path / "stale.json"
+    stale.write_text(json.dumps({"catalog_sha256": "b" * 64,
+                                 "decisions": {"str.0001": "ok"}}), encoding="utf-8")
+    assert main(["l10n", "review-pack", "--catalog", str(catalog), "--out", str(out),
+                 "--skip", str(stale)]) == 2
