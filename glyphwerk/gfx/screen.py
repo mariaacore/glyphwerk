@@ -228,13 +228,18 @@ def _normalised(value: int, core: int, edge: int) -> str:
 
 
 def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
-            size: int = DEFAULT_SIZE, height: int = 16) -> tuple[dict, list]:
+            size: int = DEFAULT_SIZE, height: int = 16,
+            field: int | None = None) -> tuple[dict, list]:
     """Letter art (colour-normalised) plus the measured positions of one screen.
 
     ``1`` is the line's core ink, ``2`` its one-pixel drop shadow and ``.`` the
     field. Two arts of the same character are only allowed for ``.``: the
     sentence period is wider than a dot of an ellipsis, so the wide one is
     stored as ``.final``.
+
+    ``field`` is the palette index the job clears with. Given it, a letter cell
+    that holds a third colour (a gloss, a mid tone) is refused by name instead
+    of being turned into a hole: the two-colour model would silently delete it.
     """
     glyphs: dict[str, tuple[str, ...]] = {}
     measured = []
@@ -246,6 +251,15 @@ def harvest(lines: tuple[Line, ...] | list[Line], pixels: bytes | bytearray, *,
         for i, (start, end) in enumerate(runs):
             char = letters[i]
             width = end - start + 1          # ink plus its one-pixel shadow
+            if field is not None:
+                for dy in range(height):
+                    for dx in range(width):
+                        value = pixels[(line.top + dy) * size + start + dx]
+                        if value not in (line.core, line.edge, field):
+                            raise ValueError(
+                                f"letter {char!r} at x={start + dx} y={line.top + dy} "
+                                f"has colour {value}, not core {line.core}, edge "
+                                f"{line.edge} or field {field}")
             art = tuple("".join(_normalised(pixels[(line.top + dy) * size + start + dx],
                                             line.core, line.edge)
                                 for dx in range(width)) for dy in range(height))
@@ -339,15 +353,22 @@ def render_line(glyphs: dict[str, tuple[str, ...]], adv: dict[str, int],
         if char == " ":
             x += space
             continue
-        key = ".final" if char == "." and index + 1 == len(text) \
-            and ".final" in glyphs else char
+        # Same rule as replay: only a sentence-final period uses the wide art;
+        # the last dot of an ellipsis is a dot like its neighbours.
+        final = char == "." and index + 1 == len(text) \
+            and not text.endswith("...") and ".final" in glyphs
+        key = ".final" if final else char
         art = glyphs[key]
         for dy, row in enumerate(art):
             for dx, cell in enumerate(row):
                 if cell == ".":
                     continue
                 pixels[(line.top + dy) * size + x + dx] = line.core if cell == "1" else line.edge
-        x += adv[char]
+        # The wide sentence period is painted but only the narrow dot has an
+        # advance; advancing by the narrow width would let the final pixels run
+        # past the box (or into the next row) without any check noticing. Keep
+        # the letter's gap, but count the art that was really painted.
+        x += len(art[0]) + (adv[char] - len(glyphs[char][0]))
     return x
 
 
@@ -488,7 +509,7 @@ def apply(rom: bytes, jobs: list[ScreenJob], *, size: int = DEFAULT_SIZE,
         pixels, stored, map_stored = decode_screen(patched, job.sheet, job.map,
                                                    per_row=per_row, size=size)
         _verify_screen(pixels, job)
-        found, measured = harvest(job.lines, pixels, size=size)
+        found, measured = harvest(job.lines, pixels, size=size, field=job.background)
         replay(found, measured, pixels, size=size)
         merge(glyphs, found)
         composed.append((job, pixels, stored, map_stored, found, {}))
@@ -514,9 +535,13 @@ def apply(rom: bytes, jobs: list[ScreenJob], *, size: int = DEFAULT_SIZE,
                               "width_px": end - left, "end_px": end})
         raw, stored_before = _decoded(patched, job.sheet)
         tilemap, _ = _decoded(patched, job.map)
-        rows = -(-(len(raw) // TILE_BYTES) // per_row)
-        raw = raw + b"\0" * (rows * per_row * TILE_BYTES - len(raw))
         entries = [struct.unpack_from("<H", tilemap, 2 * i)[0] for i in range(1024)]
+        # Pad only up to the highest tile the tilemap actually shows. Padding the
+        # block to whole rows would add blank zero tiles that no entry uses and
+        # make the recompressed stream grow even when nothing changed.
+        needed = (max(entry & 0x3FF for entry in entries) + 1) * TILE_BYTES
+        if len(raw) < needed:
+            raw = raw + b"\0" * (needed - len(raw))
         tiles, new_map, added = compose_tiles(pixels, raw, entries, size=size)
         packed = compress_lz77(tiles)
         packed_map = compress_lz77(new_map)
@@ -567,7 +592,7 @@ def main(argv: list[str] | None = None) -> int:
                 _expect_pointer(rom, site, job.map)
             pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
             _verify_screen(pixels, job)
-            found, measured = harvest(job.lines, pixels)
+            found, measured = harvest(job.lines, pixels, field=job.background)
             replay(found, measured, pixels)
             merge(glyphs, found)
         print(f"{len(glyphs)} arts, {len(jobs)} screen(s), {sum(len(j.lines) for j in jobs)} lines")

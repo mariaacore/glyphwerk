@@ -181,3 +181,95 @@ def test_cli_pointer_review_and_strict_switch(tmp_path, capsys):
               "--out", str(strict_out), "--strict-relocations"]
     assert main(strict) == 1 and not strict_out.exists()
     assert json.loads(capsys.readouterr().out.splitlines()[0])["missing_relocations"] == 1
+
+
+def test_shared_suffix_entry_is_not_an_interior_reference(synthetic_rom):
+    """A second entry that starts inside a grown string owns that word."""
+    rom, inner, _cat, _man = _inplace_with_inner_pointer(synthetic_rom)
+    outer, outer_manifest = item("demo.outer", "Go back now", "Komm bitte zurück",
+                                 synthetic_rom.strcpy_str_offset, [0x210C])
+    suffix, suffix_manifest = item("demo.suffix", "back now", "zurück", inner, [0x5080])
+
+    result = build_rom(rom, catalog(outer, suffix), manifest(outer_manifest, suffix_manifest))
+
+    assert result.report["interior_references"] == []
+    assert result.ok
+
+
+def test_shared_suffix_copy_inside_another_string_is_relocated(synthetic_rom):
+    """The tail of a longer message can be an entry of its own: it moves aside."""
+    rom = bytearray(synthetic_rom.rom)
+    inner = synthetic_rom.strcpy_str_offset + 3  # "back now" inside "Go back now"
+    struct.pack_into("<I", rom, 0x5080, ROM_BASE + inner)
+    outer, outer_manifest = item(
+        "demo.outer", "Go back now", "Komm zurück", synthetic_rom.strcpy_str_offset, [0x210C]
+    )
+    suffix, suffix_manifest = item("demo.suffix", "back now", "zurück", inner, [0x5080])
+
+    result = build_rom(rom, catalog(outer, suffix), manifest(outer_manifest, suffix_manifest))
+
+    assert result.ok, result.problems
+    assert "demo.outer" not in result.report["relocations"]
+    relocation = result.report["relocations"]["demo.suffix"]
+    assert int(relocation["destination"], 16) != inner
+    assert relocation["sites_updated"] == 1
+    assert struct.unpack_from("<I", result.rom, 0x5080)[0] == ROM_BASE + int(relocation["destination"], 16)
+
+
+def test_unchanged_shared_suffix_inside_a_changed_string_blocks_the_build(synthetic_rom):
+    """An untranslated suffix nested in a translated string must not pass.
+
+    The outer text shrinks and is written back with padding over its whole
+    footprint, so the suffix bytes inside it are overwritten. The word that
+    points at the suffix then reads a cut German fragment; the build has to
+    report it instead of treating the suffix start as a reader of its own.
+    """
+    rom, inner, _cat, _man = _inplace_with_inner_pointer(synthetic_rom)
+    outer, outer_manifest = item("demo.outer", "Go back now", "Geh jetzt",
+                                 synthetic_rom.strcpy_str_offset, [0x210C])
+    suffix = {"id": "demo.suffix", "source": "back now", "target": ""}
+    suffix_manifest = {"id": "demo.suffix", "offset": inner,
+                       "sites": [{"offset": 0x5080, "kind": "aligned", "aligned": True}]}
+
+    result = build_rom(rom, catalog(outer, suffix), manifest(outer_manifest, suffix_manifest))
+
+    assert not result.ok
+    assert result.report["interior_references"]
+    assert any("0x5080" in problem for problem in result.problems)
+
+
+def test_reader_starts_lists_only_copies_that_got_the_new_bytes() -> None:
+    from glyphwerk.l10n_build import _reader_starts
+
+    work = [
+        {"id": "inplace", "changed": True, "copies": {0x10: [0x100], 0x20: [0x200]},
+         "written": [0x10]},
+        {"id": "relocated", "changed": True, "copies": {0x30: [0x300]}, "written": []},
+        {"id": "skipped", "changed": True, "copies": {0x40: [0x400]}, "written": []},
+        {"id": "unchanged", "changed": False, "copies": {0x50: [0x500]}, "written": []},
+    ]
+    relocations = {
+        "relocated": {"sites_updated": [0x300]},
+        "skipped": {"sites_updated": []},
+    }
+
+    assert _reader_starts(work, relocations) == {0x10, 0x30}
+
+
+def test_a_growing_outer_string_moves_its_shared_suffix(synthetic_rom):
+    """Both strings move; neither may be mistaken for a cut of the other."""
+    rom = bytearray(synthetic_rom.rom)
+    inner = synthetic_rom.strcpy_str_offset + 3  # "back now" inside "Go back now"
+    struct.pack_into("<I", rom, 0x5080, ROM_BASE + inner)
+    outer, outer_manifest = item(
+        "demo.outer", "Go back now", "Bitte geh jetzt zurück", synthetic_rom.strcpy_str_offset, [0x210C]
+    )
+    suffix, suffix_manifest = item("demo.suffix", "back now", "zurück", inner, [0x5080])
+
+    result = build_rom(rom, catalog(outer, suffix), manifest(outer_manifest, suffix_manifest))
+
+    assert result.ok, result.problems
+    assert set(result.report["relocations"]) == {"demo.outer", "demo.suffix"}
+    assert result.report["interior_references"] == []
+    moved = int(result.report["relocations"]["demo.suffix"]["destination"], 16)
+    assert struct.unpack_from("<I", result.rom, 0x5080)[0] == ROM_BASE + moved

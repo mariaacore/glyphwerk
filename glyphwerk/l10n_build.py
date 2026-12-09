@@ -72,6 +72,29 @@ def _sha256(data: bytes | bytearray) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _reader_starts(work: list[dict], relocations: dict[str, dict]) -> set[int]:
+    """Return the copies that really read a changed entry's new bytes.
+
+    A relocated copy only owns its start while at least one of its pointer
+    sites was retargeted; an in-place copy only after it was written. Copies
+    that kept the source text stay out, so a word into them is still reported
+    as an interior reference.
+    """
+    starts: set[int] = set()
+    for entry in work:
+        if not entry["changed"]:
+            continue
+        relocation = relocations.get(entry["id"])
+        if relocation is None:
+            starts.update(entry.get("written", ()))
+            continue
+        updated = set(relocation["sites_updated"])
+        starts.update(
+            copy for copy, sites in entry["copies"].items() if updated.intersection(sites)
+        )
+    return starts
+
+
 def build_rom(
     rom: bytes | bytearray,
     catalog: dict,
@@ -105,6 +128,7 @@ def build_rom(
         "untranslated_entries": 0,
         "unchanged_entries": 0,
         "grow_entries": 0,
+        "shared_suffix_entries": 0,
         "inplace_entries": 0,
         "inplace_copies": 0,
         "relocated_entries": 0,
@@ -186,6 +210,24 @@ def build_rom(
     def overlaps_gfx(start: int, end: int) -> bool:
         return in_gfx(start) or (end > start and in_gfx(end - 1))
 
+    # A copy that starts inside another changed copy is a shared suffix: the game
+    # reuses the tail of a longer message as a message of its own. Writing both
+    # where they are would make one overwrite the other, so the inner entry always
+    # takes a relocated copy while the containing string may stay in place.
+    spans = sorted(
+        (copy, copy + len(item["source"]), item["id"])
+        for item in work
+        if item["changed"]
+        for copy in item["copies"]
+    )
+    nested: set[tuple[str, int]] = set()
+    widest_start = widest_end = -1
+    for start, end, entry_id in spans:
+        if widest_start < start < widest_end:
+            nested.add((entry_id, start))
+        if end > widest_end:
+            widest_start, widest_end = start, end
+
     # 1. In-place writes, only inside the entry's own source footprint.
     inplace_ranges: list[tuple[int, int]] = []
     counts["entries"] = len(catalog.get("entries", []))
@@ -197,6 +239,10 @@ def build_rom(
         target: bytes = item["target"]
         if len(target) > len(source):
             counts["grow_entries"] += 1
+            continue
+        if any((item["id"], copy) in nested for copy in item["copies"]):
+            item["shared_suffix"] = True
+            counts["shared_suffix_entries"] += 1
             continue
         padding = bytes([TERMINATOR]) * (len(source) - len(target))
         item["written"] = []
@@ -235,7 +281,9 @@ def build_rom(
     skipped_entries: list[str] = []
     missing_relocations: list[dict] = []
     for item in work:
-        if not item["changed"] or len(item["target"]) <= len(item["source"]):
+        if not item["changed"] or (
+            len(item["target"]) <= len(item["source"]) and not item.get("shared_suffix")
+        ):
             continue
         mutable: list[int] = []
         skipped: list[int] = []
@@ -316,6 +364,13 @@ def build_rom(
             scan_ranges += [(copy + 1, copy + length, item["id"], copy, "relocated") for copy in item["copies"]]
         else:
             scan_ranges += [(copy + 1, copy + length, item["id"], copy, "inplace") for copy in item.get("written", [])]
+    # The first byte of a *changed* catalog entry is that entry's own reader,
+    # not a cut into the string that happens to contain it (shared suffixes).
+    # Only copies that really receive the new bytes count: an in-place copy
+    # whose write was skipped, or a nested copy whose pointer was never
+    # retargeted, still holds the source text and must not hide an interior
+    # reference. Unchanged entries stay out for the same reason.
+    entry_starts = _reader_starts(work, relocations)
     review = dict(pointer_review or {})
     used_reviews: set[tuple[int, int]] = set()
     interior: list[dict] = []
@@ -331,7 +386,7 @@ def build_rom(
                 (scan_ranges[j] for j in range(index, max(index - 8, -1), -1) if target < scan_ranges[j][1]),
                 None,
             )
-            if hit is None:
+            if hit is None or target in entry_starts:
                 continue
             _, _, entry_id, copy, state = hit
             classification = review.get((site, target), "unknown")
@@ -361,7 +416,7 @@ def build_rom(
         if not item["changed"]:
             continue
         target: bytes = item["target"]
-        if len(target) <= len(item["source"]):
+        if len(target) <= len(item["source"]) and item["id"] not in relocations:
             for copy in item["copies"]:
                 got = bytes(patched[copy : copy + len(target)])
                 if got != target:

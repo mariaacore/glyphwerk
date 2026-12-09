@@ -6,6 +6,7 @@ tilemap and a 256-KB ROM of free ``FF`` space. No game data is involved.
 """
 from __future__ import annotations
 
+import json
 import struct
 
 import pytest
@@ -310,3 +311,115 @@ def test_compose_tiles_refuses_an_index_that_reaches_the_flip_bit() -> None:
     tiles = bytes(0x00 for _ in range(1030 * TILE_BYTES))
     with pytest.raises(ValueError, match="10-bit"):
         compose_tiles(pixels, tiles, [0] * 1024, size=SIZE)
+
+
+def test_a_flipped_cell_is_written_back_unflipped() -> None:
+    """Flip bits are display-only: a rebuilt cell must show the drawn pixels."""
+    pixels = _image()
+    tiles, tilemap, _added = _streams(pixels)
+    flipped = [entry | 0x400 | 0x800 for entry in _entries(tilemap)]
+    new_tiles, new_map, added = compose_tiles(pixels, tiles, flipped, size=SIZE)
+    entries = _entries(new_map)
+    # The cell with the first "A" changed: it lost both flip bits.
+    assert entries[1 * 32 + 1] & 0xC00 == 0
+    assert any(entry & 0xC00 for entry in entries)   # untouched blanks may keep them
+    rom = bytearray(b"\xff" * 0x40000)
+    packed, packed_map = compress_lz77(new_tiles), compress_lz77(new_map)
+    rom[0x2000:0x2000 + len(packed)] = packed
+    rom[0x30000:0x30000 + len(packed_map)] = packed_map
+    back, _a, _b = decode_screen(bytes(rom), 0x2000, 0x30000)
+    assert bytes(back) == bytes(pixels)
+
+
+def test_an_unchanged_screen_is_written_in_place() -> None:
+    """The common case is the in-place branch: no move, no pointer rewrite."""
+    rom, meta = _rom([_image()])
+    sheet, map_offset, site, map_site = meta[0]
+    lines = [Line(8, "AA.", "AA.", GREY, GREY_SHADOW),
+             Line(32, "B...", "B...", RED, RED_SHADOW)]
+    job = _job("same", sheet, map_offset, lines, sheet_site=site, map_site=map_site)
+    patched, reports = apply(bytes(rom), [job])
+    assert "in place" in reports[0].sheet_place
+    assert "in place" in reports[0].map_place
+    assert reports[0].rewritten == {"sheet": [], "map": []}
+    assert int.from_bytes(patched[site:site + 4], "little") == 0x08000000 + sheet
+    assert int.from_bytes(patched[map_site:map_site + 4], "little") == 0x08000000 + map_offset
+
+
+def test_the_wide_sentence_period_counts_its_painted_width() -> None:
+    """Advancing by the narrow dot would hide an overrun of the wide period."""
+    glyphs, _measured = harvest(
+        [Line(8, "AA.", "", GREY, GREY_SHADOW), Line(32, "B...", "", RED, RED_SHADOW)],
+        _image())
+    adv = advances(glyphs)
+    pixels = _blank_pixels()
+    end = render_line(glyphs, adv, pixels, Line(8, "AA.", "A.", GREY, GREY_SHADOW), "A.",
+                      start=8)
+    narrow = adv["."]
+    wide = len(glyphs[".final"][0])
+    assert end == 8 + adv["A"] + wide + (narrow - len(glyphs["."][0]))
+
+
+def test_harvest_refuses_a_third_colour_inside_a_letter() -> None:
+    pixels = _image()
+    pixels[8 * SIZE + 9] = 7                 # a gloss pixel on the first A
+    with pytest.raises(ValueError, match="letter 'A' at x=9 y=8 has colour 7"):
+        harvest([Line(8, "AA.", "", GREY, GREY_SHADOW)], pixels, field=BACKGROUND)
+
+
+def test_harvest_without_a_field_keeps_working() -> None:
+    """Callers that only measure art (no job background) are not forced to guess."""
+    glyphs, _measured = harvest([Line(8, "AA.", "", GREY, GREY_SHADOW)], _image())
+    assert "A" in glyphs
+
+
+def test_the_cli_runs_the_screen_check(tmp_path, capsys) -> None:
+    """``glyphwerk gfx screen --check`` is the documented entry point."""
+    from glyphwerk.cli import main
+
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    job = {"jobs": [{
+        "name": "warn",
+        "sheet": f"0x{sheet:X}",
+        "map": f"0x{map_offset:X}",
+        "sheet_pointers": [f"0x{sheet_site:X}"],
+        "map_pointers": [f"0x{map_site:X}"],
+        "background": BACKGROUND,
+        "space": 6,
+        "start": 8,
+        "gap": 1,
+        "box": [8, 232],
+        "lines": [
+            {"top": 8, "text": "AA.", "new_text": "B...", "core": GREY, "edge": GREY_SHADOW},
+            {"top": 32, "text": "B...", "new_text": "AA.", "core": RED, "edge": RED_SHADOW},
+        ],
+    }]}
+    (tmp_path / "rom.gba").write_bytes(rom)
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+
+    code = main(["gfx", "screen", "--rom", str(tmp_path / "rom.gba"),
+                 "--job", str(tmp_path / "job.json"), "--check"])
+
+    assert code == 0
+    assert "arts" in capsys.readouterr().out
+
+
+def test_the_cli_refuses_a_screen_run_without_an_output_rom(tmp_path) -> None:
+    from glyphwerk.cli import main
+
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    job = {"jobs": [{
+        "name": "warn", "sheet": f"0x{sheet:X}", "map": f"0x{map_offset:X}",
+        "sheet_pointers": [f"0x{sheet_site:X}"], "map_pointers": [f"0x{map_site:X}"],
+        "lines": [{"top": 8, "text": "AA.", "new_text": "B...",
+                   "core": GREY, "edge": GREY_SHADOW,
+                   "source_sha256": ""}],
+    }]}
+    (tmp_path / "rom.gba").write_bytes(rom)
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        main(["gfx", "screen", "--rom", str(tmp_path / "rom.gba"),
+              "--job", str(tmp_path / "job.json")])
