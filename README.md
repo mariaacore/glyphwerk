@@ -78,6 +78,9 @@ python examples/minimal_synthetic_demo/run_demo.py
 # Asset QA: catch a graphics bug that a normal build does not notice (docs/QA_DEMO.md)
 python examples/asset_qa_demo/run_demo.py --out asset_qa_demo_out
 
+# Screen preview: draw a synthetic 256x256 screen, decode it back and write a PNG
+python examples/screen_preview_demo/run_demo.py --out screen_preview_demo_out
+
 # Encode/decode Gen-3 PCS strings & measure pixel widths from the CLI
 glyphwerk encode "Pokéball-Größe\nZeile 2"
 glyphwerk width "Hallo Welt!\nDas passt sauber." --max-px 208

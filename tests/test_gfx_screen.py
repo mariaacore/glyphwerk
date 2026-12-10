@@ -12,11 +12,13 @@ import struct
 import pytest
 
 from glyphwerk.gfx.lz77 import compress_lz77
+from glyphwerk.gfx.png import read_png
 from glyphwerk.gfx.screen import (
     TILE_BYTES,
     Line,
     ScreenJob,
     _expect_pointer,
+    _verify_pointers,
     advances,
     alphabet_from_dict,
     alphabet_to_dict,
@@ -29,8 +31,10 @@ from glyphwerk.gfx.screen import (
     load_jobs_from_dict,
     main,
     merge,
+    preview_path,
     render_line,
     replay,
+    screen_png,
     transcribe,
 )
 from glyphwerk.gfx.screen import main as screen_main
@@ -198,6 +202,106 @@ def test_decode_screen_needs_a_full_tilemap() -> None:
     rom[map_offset:map_offset + 4] = compress_lz77(b"\0" * 8)
     with pytest.raises(ValueError, match="1024"):
         decode_screen(rom, sheet, map_offset)
+
+
+def test_a_decoded_screen_writes_as_a_png() -> None:
+    """A preview keeps every palette index, so the art can be looked at."""
+    rom, meta = _rom([_image()])
+    pixels, _stored, _map_stored = decode_screen(rom, meta[0][0], meta[0][1])
+    blob = screen_png(pixels)
+    assert blob.startswith(b"\x89PNG\r\n\x1a\n")
+    image = read_png(blob)
+    assert (image.width, image.height) == (SIZE, SIZE)
+    assert image.at(8, 8) == GREY          # first inked pixel of "AAF"
+    assert image.at(0, 0) == BACKGROUND    # untouched corner keeps its index
+
+
+def test_the_preview_refuses_a_short_screen() -> None:
+    with pytest.raises(ValueError, match="expected 65536"):
+        screen_png(b"\x01" * 16)
+
+
+def test_the_preview_refuses_a_moved_pointer(tmp_path) -> None:
+    """A build that moved the sheet must not be previewed under the old name."""
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    struct.pack_into("<I", rom, sheet_site, 0x08000000 + map_offset)
+    job = _job("warn", sheet, map_offset, _lines(), sheet_site=sheet_site,
+               map_site=map_site)
+    with pytest.raises(ValueError, match="pointer at"):
+        _verify_pointers(bytes(rom), job)
+
+
+def test_the_cli_writes_one_png_per_screen(tmp_path) -> None:
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps({"jobs": [{
+        "name": "warn", "sheet": hex(sheet), "map": hex(map_offset),
+        "sheet_pointers": [hex(sheet_site)], "map_pointers": [hex(map_site)],
+        "background": BACKGROUND, "space": 6, "start": 8, "gap": 1,
+        "box": [8, 232],
+        "lines": [{"top": 8, "core": GREY, "edge": GREY_SHADOW,
+                   "text": "AAF", "new_text": "AAF"}],
+    }]}), encoding="utf-8")
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(bytes(rom))
+    out = tmp_path / "png"
+    assert main(["--rom", str(rom_path), "--job", str(jobs), "--png", str(out)]) == 0
+    written = sorted(path.name for path in out.glob("*.png"))
+    assert written == ["warn.png"]
+    image = read_png((out / "warn.png").read_bytes())
+    assert image.at(8, 8) == GREY
+
+
+def test_the_preview_and_the_check_can_run_together(tmp_path) -> None:
+    """Both flags in one call: preview first, then the measuring pass."""
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps({"jobs": [{
+        "name": "warn", "sheet": hex(sheet), "map": hex(map_offset),
+        "sheet_pointers": [hex(sheet_site)], "map_pointers": [hex(map_site)],
+        "background": BACKGROUND, "space": 6, "start": 8, "gap": 1,
+        "box": [8, 232],
+        "lines": [{"top": 8, "core": GREY, "edge": GREY_SHADOW,
+                   "text": "AAF", "new_text": "AAF"}],
+    }]}), encoding="utf-8")
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(bytes(rom))
+    out = tmp_path / "png"
+    assert main(["--rom", str(rom_path), "--job", str(jobs), "--png", str(out),
+                 "--check"]) == 0
+    assert (out / "warn.png").is_file()
+
+
+def test_a_job_name_cannot_leave_the_preview_folder(tmp_path) -> None:
+    """A name from the job file is a file name, not a path."""
+    assert preview_path(tmp_path, "warn") == tmp_path / "warn.png"
+    for bad in ("", ".", "..", "../warn", "sub/warn", " warn",
+                "warn\\evil", "war\0n"):
+        with pytest.raises(ValueError, match="is not a file name"):
+            preview_path(tmp_path, bad)
+
+
+def test_two_jobs_with_the_same_name_are_refused(tmp_path) -> None:
+    """Case counts: macOS and Windows would write the same file."""
+    rom, meta = _rom([_image()])
+    sheet, map_offset, sheet_site, map_site = meta[0]
+    row = {"name": "warn", "sheet": hex(sheet), "map": hex(map_offset),
+           "sheet_pointers": [hex(sheet_site)], "map_pointers": [hex(map_site)],
+           "background": BACKGROUND, "space": 6, "start": 8, "gap": 1,
+           "box": [8, 232],
+           "lines": [{"top": 8, "core": GREY, "edge": GREY_SHADOW,
+                      "text": "AAF", "new_text": "AAF"}]}
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text(json.dumps({"jobs": [row, dict(row, name="Warn")]}),
+                    encoding="utf-8")
+    rom_path = tmp_path / "rom.gba"
+    rom_path.write_bytes(bytes(rom))
+    with pytest.raises(ValueError, match="two job files"):
+        main(["--rom", str(rom_path), "--job", str(jobs),
+              "--png", str(tmp_path / "png")])
 
 
 def test_expect_pointer_rejects_a_stale_word() -> None:

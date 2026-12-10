@@ -37,6 +37,8 @@ Usage::
         --check --alphabet letters.json          # pin the harvested art
     python -m glyphwerk.gfx.screen --rom OUT.gba --job job.json \
         --alphabet letters.json --read --report read.json
+    python -m glyphwerk.gfx.screen --rom IN.gba --job link_screens.json \
+        --png preview/          # one 256x256 preview per screen, no emulator
 """
 from __future__ import annotations
 
@@ -49,6 +51,7 @@ from pathlib import Path
 
 from glyphwerk.gfx.asset import decode_tiles
 from glyphwerk.gfx.lz77 import compress_lz77, decompress_lz77
+from glyphwerk.gfx.png import IndexedImage, write_png
 from glyphwerk.rom.relocate import PoolAllocator, graphic_lock_ranges
 
 TILE = 8
@@ -108,6 +111,16 @@ def _listed_target(rom: bytes | bytearray, sites: tuple[int, ...], fallback: int
         raise ValueError(f"{name}: {kind} pointers disagree: "
                          + ", ".join(f"{target:#x}" for target in sorted(targets)))
     return targets.pop()
+def _verify_pointers(rom: bytes | bytearray, job: ScreenJob) -> None:
+    """Refuse a ROM where the job's own sheet or map pointer points elsewhere.
+
+    The job names the offsets it measured; a build that moved them would decode
+    whatever now sits there, so the listed sites are checked before any pixel.
+    """
+    for site in job.sheet_pointers:
+        _expect_pointer(rom, site, job.sheet)
+    for site in job.map_pointers:
+        _expect_pointer(rom, site, job.map)
 
 
 def _verify_screen(pixels: bytes | bytearray, job: ScreenJob) -> None:
@@ -288,6 +301,38 @@ def find_screens(rom: bytes | bytearray, *, min_tiles: int = 2,
         found.setdefault((sheet, map_offset), site)
     return [ScreenRef(sheet, map_offset, site)
             for (sheet, map_offset), site in sorted(found.items())]
+#: Grey ramp for the preview PNG: index 0 is white and higher indices get
+#: darker, so a screen's background ink, core ink and its drop shadow stay
+#: distinguishable without copying the ROM's own palette. It is a legibility
+#: ramp, not the colour the game shows.
+PREVIEW_PALETTE = tuple((255 - 17 * index,) * 3 for index in range(16))
+
+
+def screen_png(pixels: bytes | bytearray, *, size: int = DEFAULT_SIZE) -> bytes:
+    """The composed screen as an indexed PNG, without an emulator.
+
+    Every value in ``pixels`` is a palette index of the tile block, so a screen
+    can be looked at and read back right after it was decoded. The palette is
+    the grey ramp above: it keeps the art visible and says nothing about the
+    in-game colours.
+    """
+    if len(pixels) != size * size:
+        raise ValueError(f"screen is {len(pixels)} pixels, expected {size * size}")
+    return write_png(IndexedImage(width=size, height=size,
+                                 pixels=bytes(pixels),
+                                 palette=PREVIEW_PALETTE))
+
+
+def preview_path(directory: Path | str, name: str) -> Path:
+    """``DIR/<name>.png`` for a job name that is a file name, not a path.
+
+    Job files are data, so a name like ``../../elsewhere`` must not decide where
+    a preview is written.
+    """
+    if not name or name in (".", "..") or "/" in name or "\\" in name \
+            or "\0" in name or name != name.strip():
+        raise ValueError(f"job name {name!r} is not a file name")
+    return Path(directory) / f"{name}.png"
 
 
 def core_runs(pixels: bytes | bytearray, size: int, top: int, core: int,
@@ -863,7 +908,6 @@ def main(argv: list[str] | None = None) -> int:
                         help="list every screen found by record shape and exit")
     parser.add_argument("--out-rom", type=Path, help="write the patched ROM")
     parser.add_argument("--report", type=Path, help="write a JSON report")
-    parser.add_argument("--check", action="store_true", help="measure only, write nothing")
     parser.add_argument("--alphabet", type=Path,
                         help="read/write the harvested letter art as JSON")
     parser.add_argument("--read", action="store_true",
@@ -872,6 +916,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="rows of one line band, used by --check and --read "
                              f"(default {DEFAULT_BAND}; the Link screens use 12, "
                              "the ending face 20)")
+    parser.add_argument("--png", type=Path,
+                        help="write one preview PNG per screen into this directory")
+    parser.add_argument("--check", action="store_true", help="measure only; the preview is only written with --png")
     args = parser.parse_args(argv)
     if args.scan:
         refs = find_screens(args.rom.read_bytes())
@@ -890,14 +937,27 @@ def main(argv: list[str] | None = None) -> int:
     for path in args.job:
         _data, loaded = load_jobs(path)
         jobs.extend(loaded)
+    if args.png:
+        args.png.mkdir(parents=True, exist_ok=True)
+        rom = args.rom.read_bytes()
+        written: set[str] = set()
+        for job in jobs:
+            target = preview_path(args.png, job.name)
+            key = job.name.casefold()
+            if key in written:
+                raise ValueError(f"two job files use the name {job.name!r}")
+            written.add(key)
+            _verify_pointers(rom, job)
+            pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
+            target.write_bytes(screen_png(pixels))
+            print(f"{job.name}: {target}")
+        if not (args.check or args.out_rom):
+            return 0
     if args.check:
         rom = args.rom.read_bytes()
         glyphs: dict[str, tuple[str, ...]] = {}
         for job in jobs:
-            for site in job.sheet_pointers:
-                _expect_pointer(rom, site, job.sheet)
-            for site in job.map_pointers:
-                _expect_pointer(rom, site, job.map)
+            _verify_pointers(rom, job)
             pixels, _s, _m = decode_screen(rom, job.sheet, job.map)
             _verify_screen(pixels, job)
             band = args.height if args.height is not None else job.height
