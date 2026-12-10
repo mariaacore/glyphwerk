@@ -209,6 +209,55 @@ def decode_screen(rom: bytes | bytearray, sheet: int, map_offset: int, *,
     return pixels, stored, map_stored
 
 
+@dataclass(frozen=True)
+class ScreenRef:
+    """One screen record: an LZ77 tile sheet, its tilemap, and the record site."""
+
+    sheet: int
+    map: int
+    pointer_site: int
+
+
+def find_screens(rom: bytes | bytearray, *, min_tiles: int = 2,
+                 max_bytes: int = 0x10000) -> list[ScreenRef]:
+    """Find sheet+tilemap pairs by their shape, without an offset table.
+
+    A screen record is two adjacent absolute words: the LZ77 tile sheet and a
+    32x32 tilemap whose every entry names a tile the sheet actually holds. A
+    lone pointer, a text string that happens to look like one, or a scrambled
+    sheet fails at least one of those checks, so the shape is enough to find a
+    screen without knowing where its record lives. The result is sorted by
+    offset and deduplicated, so two records that share a screen yield one ref.
+    """
+    end = GBA_BASE + len(rom)
+    found: dict[tuple[int, int], int] = {}
+    for site in range(0, len(rom) - 8, 4):
+        first = int.from_bytes(rom[site:site + 4], "little")
+        second = int.from_bytes(rom[site + 4:site + 8], "little")
+        if not (GBA_BASE <= first < end and GBA_BASE <= second < end):
+            continue
+        sheet, map_offset = first - GBA_BASE, second - GBA_BASE
+        try:
+            raw, _stored = decompress_lz77(rom, sheet)
+            tilemap, _map_stored = decompress_lz77(rom, map_offset)
+        except ValueError:            # not an LZ77 stream at all
+            continue
+        if len(tilemap) != 0x800 or not raw or len(raw) % TILE_BYTES:
+            continue
+        if len(raw) > max_bytes:
+            continue
+        tiles = len(raw) // TILE_BYTES
+        entries = [int.from_bytes(tilemap[2 * i:2 * i + 2], "little")
+                   for i in range(1024)]
+        if any((entry & MAX_TILES) >= tiles for entry in entries):
+            continue
+        if len({entry & MAX_TILES for entry in entries}) < min_tiles:
+            continue
+        found.setdefault((sheet, map_offset), site)
+    return [ScreenRef(sheet, map_offset, site)
+            for (sheet, map_offset), site in sorted(found.items())]
+
+
 def core_runs(pixels: bytes | bytearray, size: int, top: int, core: int,
               height: int = 16) -> list[tuple[int, int]]:
     """Half-open column runs that hold the core ink colour in one 16-row line.
@@ -627,12 +676,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rom", type=Path, required=True,
                         help="ROM with the original English screens")
-    parser.add_argument("--job", type=Path, action="append", required=True,
+    parser.add_argument("--job", type=Path, action="append", default=[],
                         help="screen job JSON (repeatable)")
+    parser.add_argument("--scan", action="store_true",
+                        help="list every screen found by record shape and exit")
     parser.add_argument("--out-rom", type=Path, help="write the patched ROM")
     parser.add_argument("--report", type=Path, help="write a JSON report")
     parser.add_argument("--check", action="store_true", help="measure only, write nothing")
     args = parser.parse_args(argv)
+    if args.scan:
+        refs = find_screens(args.rom.read_bytes())
+        rows = [{"sheet": f"0x{ref.sheet:07X}", "map": f"0x{ref.map:07X}",
+                 "pointer_site": f"0x{ref.pointer_site:07X}"} for ref in refs]
+        print(json.dumps({"screens": rows, "count": len(rows)}))
+        return 0
+    if not args.job:
+        parser.error("--job is required unless --scan is given")
 
     jobs: list[ScreenJob] = []
     for path in args.job:

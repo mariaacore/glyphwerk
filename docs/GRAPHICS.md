@@ -223,6 +223,23 @@ fails the build by name. The report's `rewritten` field names the sites. Tile
 indices stop at `0x3FF`: the next bit is the x-flip, so a full screen cannot
 silently turn a tile into a mirrored one.
 
+`height` (default 16, at most 32) is the band a line occupies. Without it a
+12-row line picks up the ascenders of the line 16 rows below, and a 20-row
+title font is rejected outright. The game clips the drop shadow of a line's last
+letter; `harvest` joins two arts that differ only in that trailing column (the
+fullest shadow wins, the column itself breaks a tie, so measurement order does
+not matter) and `replay` tolerates exactly that one cell.
+
+`--scan` needs no job file: it walks the ROM for adjacent words that point at an
+LZ77 tile block and a 32x32 tilemap whose every entry names a tile the block
+holds, and prints the records as JSON. A sheet without its tilemap renders as a
+scrambled grid and never reads as text, so the pair is the unit that is worth
+looking for. `python -m glyphwerk.gfx.screen --rom GAME.gba --scan` finds 18 screens in
+the Radical Red build, 7 of which draw text; a pointer inventory of the same ROM
+reports 0 readable text sheets, because it never pairs a sheet with its map.
+The same 7 are the only screens whose sheet carries a whole letterform family,
+which is the independent second check (see the CHANGELOG entry).
+
 ## Tests
 
 All tests use generated tiles, palettes and glyphs (`tests/test_gfx_automation.py`, `tests/test_gfx_sheet.py`). No game graphics are in the repository.

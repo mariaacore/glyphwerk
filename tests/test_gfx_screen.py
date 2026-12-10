@@ -22,13 +22,16 @@ from glyphwerk.gfx.screen import (
     compose_tiles,
     core_runs,
     decode_screen,
+    find_screens,
     harvest,
     load_jobs_from_dict,
+    main,
     merge,
     render_line,
     replay,
 )
 
+GBA_BASE = 0x08000000
 SIZE = 256
 BACKGROUND = 1
 GREY, GREY_SHADOW = 2, 3
@@ -479,3 +482,56 @@ def test_a_title_font_twenty_rows_tall_is_a_legal_band() -> None:
     base["height"] = 33
     with pytest.raises(ValueError, match="height must be 1..32"):
         load_jobs_from_dict(base, "title.json")
+def test_find_screens_reads_a_record_by_its_shape() -> None:
+    """The pair is two words: fine, but only if the map indexes real tiles."""
+    rom, meta = _rom([_image()])
+    sheet, map_offset, site, _map_site = meta[0]
+    found = find_screens(rom)
+    assert [(ref.sheet, ref.map, ref.pointer_site) for ref in found] == [
+        (sheet, map_offset, site)]
+
+
+def test_find_screens_refuses_a_map_that_points_past_the_sheet() -> None:
+    """A word pair whose second stream is not a valid 32x32 map is not a screen."""
+    pixels = _image()
+    tiles, _tilemap, _added = _streams(pixels)
+    packed, bogus_map = compress_lz77(tiles), compress_lz77(b"\xff" * 0x800)
+    rom = bytearray(b"\xff" * 0x40000)
+    rom[0x2000:0x2000 + len(packed)] = packed
+    at = 0x3000
+    rom[at:at + len(bogus_map)] = bogus_map
+    struct.pack_into("<I", rom, 0x200, GBA_BASE + 0x2000)
+    struct.pack_into("<I", rom, 0x204, GBA_BASE + at)
+    assert find_screens(rom) == []
+
+
+def test_find_screens_requires_the_configured_number_of_distinct_tiles() -> None:
+    """One tile used 1024 times is a picture of nothing; the shape check is a filter."""
+    rom, meta = _rom([_image()])
+    assert len(find_screens(rom)) == 1
+    assert find_screens(rom, min_tiles=10_000) == []
+
+
+def test_find_screens_deduplicates_two_records_for_the_same_pair() -> None:
+    """Two tables may share a screen; the reader returns it once, at its first site."""
+    rom, meta = _rom([_image()])
+    sheet, map_offset, site, _map_site = meta[0]
+    struct.pack_into("<I", rom, 0x600, GBA_BASE + sheet)
+    struct.pack_into("<I", rom, 0x604, GBA_BASE + map_offset)
+    found = find_screens(rom)
+    assert [(ref.sheet, ref.map, ref.pointer_site) for ref in found] == [
+        (sheet, map_offset, site)]
+
+
+def test_the_cli_lists_the_screens_it_finds(tmp_path, capsys) -> None:
+    """`--scan` needs no job and prints the record it found as JSON."""
+    rom, meta = _rom([_image()])
+    path = tmp_path / "scan.gba"
+    path.write_bytes(rom)
+    assert main(["--rom", str(path), "--scan"]) == 0
+    import json
+    data = json.loads(capsys.readouterr().out)
+    sheet, map_offset, site, _map_site = meta[0]
+    assert data["count"] == 1
+    assert data["screens"] == [{"sheet": f"0x{sheet:07X}", "map": f"0x{map_offset:07X}",
+                                "pointer_site": f"0x{site:07X}"}]
