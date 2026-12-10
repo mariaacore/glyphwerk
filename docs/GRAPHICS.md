@@ -239,6 +239,25 @@ the Radical Red build, 7 of which draw text; a pointer inventory of the same ROM
 reports 0 readable text sheets, because it never pairs a sheet with its map.
 The same 7 are the only screens whose sheet carries a whole letterform family,
 which is the independent second check (see the CHANGELOG entry).
+Reading a shipped screen back is the same measurement run backwards:
+`--check --alphabet LETTERS.json` saves the harvested art, and
+`--read --alphabet LETTERS.json --report READ.json` transcribes every line band
+of the built ROM and compares it to the job's `new_text`. A run that matches no
+saved letter becomes `?` and its x position is reported in `unknown`, and the
+command exits 1 - a build with a wrong or clipped glyph is named instead of
+being read as "close enough". The alphabet is plain JSON (one width per art,
+`.` and `.final` kept apart because the sentence period is wider than an
+ellipsis dot); `--height` sets the band rows, 16 by default and 20 for the
+ending screen's larger face.
+
+One asymmetry is part of the format, not of the reader: the game clips the drop
+shadow of a line's **last** letter, so that run is one shadow column short of the
+same letter mid-line. `harvest`, `replay` and `transcribe` accept a difference in
+that single column for the terminal run only - and `harvest` keeps the fuller art,
+whatever order the lines were measured in. A shadow that differs in the middle of
+a line still fails by name. On the English Radical Red build the six Link screens
+measure 19 lines into 41 letter arts without a special case; the same alphabet
+reads the German build back as 19 of 19 lines.
 
 ## Tests
 
